@@ -2,7 +2,7 @@
 // Its cards come only from buildProjection(), the same filter `publish` runs (ADR 0002); it renders with the Panel's
 // page and client code, read-only. A stylesheet with the Portal's tokens and .lt-* components is inlined, since the
 // Portal is not there: the Portal's local-tools.css when one is given, else default.css, a trimmed copy shipped here.
-// The page uses the light values. No timestamps, so the same store gives the same file.
+// The page follows the system color scheme (data-lt-theme="auto"). No timestamps, so the same store gives the same file.
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -55,7 +55,7 @@ export async function buildSite(storeDir: string, outDir: string, options: SiteO
   const html = renderPage({
     mode: 'site',
     lang: 'zh', // the catalog's Summaries are Chinese, so the site chrome is too
-    scheme: 'light',
+    scheme: 'auto',
     sharedCss,
     data: siteData(doc, (table?.categories ?? []).map((c) => c.name)),
   })

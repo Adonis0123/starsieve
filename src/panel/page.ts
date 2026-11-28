@@ -1,110 +1,17 @@
-// The one page for the Panel and the public site: header, mount point, boot data and the inlined client.js.
-// Colors and components come from the Portal's /_shared/local-tools.css (--kit-*/--lt-* tokens, .lt-* classes); the site
-// cannot reach the Portal, so `site build` passes that stylesheet's text to inline. This file holds layout only.
+// The one split-workspace page for the Panel and the public site: 48px topbar, 3-pane master-detail workspace,
+// boot JSON, and the inlined portal.css + client.js. Colors and tokens come from the Portal's /_shared/local-tools.css
+// (--kit-*/--lt-* tokens); the site cannot reach the Portal, so `site build` passes that stylesheet's text to inline.
 import { readFileSync } from 'node:fs'
 import { dictFor, type Lang, translator, ZH } from './i18n.ts'
 import type { SiteData } from './view.ts'
 
+const PORTAL_CSS = readFileSync(new URL('./portal.css', import.meta.url), 'utf8')
+if (/<\/style/i.test(PORTAL_CSS)) throw new Error('portal.css must not contain "</style"; it is inlined into a page')
+
 const CLIENT = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
 if (/<\/script/i.test(CLIENT)) throw new Error('client.js must not contain "</script"; it is inlined into a page')
 
-/** Layout rules only. Shared classes are placed (margin, flex, width), never restyled (DESIGN.md "Panel 复用共享组件"). */
-export const PAGE_CSS = `
-body { margin: 0; background: var(--lt-page); color: var(--lt-text); font-family: var(--lt-font); font-size: var(--kit-font-size); line-height: 1.5 }
-/* The shared .app-header is width: 100% with padding; border-box keeps it inside a narrow window. */
-.app-header { box-sizing: border-box }
-.lt-tabs { padding: 0 var(--lt-shell-gutter); background: var(--lt-surface); }
-.lt-tabs a { display: inline-flex; align-items: center; text-decoration: none; }
-.lt-tab .lt-count { margin-left: 6px }
-main { padding: 0 0 48px }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-#view-skipped { padding-top: 12px }
-
-/* Items: a side column of filters, then one toolbar line and a dense list. */
-.shell { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: 24px; align-items: start }
-.side { position: sticky; top: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px; max-height: 100vh; padding: 12px 0 24px; overflow-y: auto; scrollbar-width: thin }
-.side-group[hidden], .list[hidden] { display: none }
-.side-h { margin: 0 0 4px; padding: 0 12px; color: var(--lt-muted); font-size: var(--kit-small-size); font-weight: var(--lt-weight-medium); line-height: 1.4 }
-.side-list { display: flex; flex-direction: column; gap: 1px }
-.side-list .lt-count { flex: none; margin-left: 8px }
-.side-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left }
-.side-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px }
-.side-reach p { margin: 0 0 8px; padding: 0 12px; color: var(--lt-muted); font-size: var(--kit-small-size); line-height: 1.5 }
-.side-reach .lt-badge { vertical-align: 1px }
-.content { min-width: 0 }
-.toolbar { position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; align-items: center; padding: 12px 0 8px; background: var(--lt-page) }
-.toolbar .lt-segmented, .toolbar select { flex: none }
-.toolbar input[type="search"] { flex: 1 1 220px; min-width: 0 }
-.list-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 24px; margin: 0 0 6px; color: var(--lt-muted); font-size: var(--kit-small-size) }
-.list-head svg { margin-left: 2px }
-
-.list { overflow: hidden; border: 1px solid var(--lt-line); border-radius: var(--lt-radius-panel); background: var(--lt-surface) }
-/* Each row draws its top line; the list clips the first one under its own border, whichever row is first visible. */
-.item { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head meta" "text labels" "full full"; gap: 0 16px; align-items: center; margin-top: -1px; padding: 8px 16px; border-top: 1px solid var(--lt-line); cursor: pointer; transition: var(--lt-transition) }
-.item:hover { background: var(--lt-hover-tint) }
-.item[hidden] { display: none }
-.item:has(> form) { display: block; cursor: auto; background: var(--lt-surface) }
-.item-head { grid-area: head; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; min-width: 0 }
-.item h3 { margin: 0; min-width: 0; font-size: 14px; font-weight: var(--lt-weight-strong); line-height: 1.4; overflow-wrap: anywhere }
-.item h3 a { color: var(--lt-brand-ink); text-decoration: none; text-underline-offset: 2px }
-.item h3 a:hover { text-decoration: underline }
-.item h3 .ext { margin-left: 4px; vertical-align: -1px; color: var(--lt-muted) }
-.item-head .src { flex: none; color: var(--lt-muted); font-size: var(--kit-small-size) }
-.list[data-one-category] .item-cat { display: none }
-.item-meta { grid-area: meta; display: flex; gap: 6px; align-items: center; justify-content: flex-end; color: var(--lt-muted); font-size: var(--kit-small-size); white-space: nowrap; font-variant-numeric: tabular-nums }
-.item-meta .stars { display: inline-flex; gap: 4px; align-items: center }
-.item-meta .lt-btn { margin: -4px 0 -4px 4px }
-.item .summary { grid-area: text; display: -webkit-box; margin: 0; overflow: hidden; color: var(--lt-text); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
-.item .summary.is-fallback { color: var(--lt-muted); font-size: 13px; -webkit-line-clamp: 1 }
-.item-labels { grid-area: labels; display: flex; gap: 4px; align-items: center; justify-content: flex-end }
-.item-labels .more { padding: 0 2px; color: var(--lt-muted); font-size: var(--kit-small-size) }
-.item .fulltext { grid-area: full; max-width: 75ch; margin: 6px 0 2px; color: var(--lt-text); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text }
-.item .fulltext[hidden] { display: none }
-.item-meta .lt-btn-link { margin-right: 6px }
-/* Edit is a secondary action: shown on the row a pointer is over or focus is in, and always on touch screens. */
-@media (hover: hover) {
-  .item-meta [data-edit] { opacity: 0 }
-  .item:hover [data-edit], .item:focus-within [data-edit] { opacity: 1 }
-}
-
-.edit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; padding: 4px 0 }
-.edit > :is(h3, .note, .item-actions), .edit label:has(textarea, [name="tags"]) { grid-column: 1 / -1 }
-.edit label { display: flex; flex-direction: column; gap: 4px; color: var(--lt-muted); font-size: var(--kit-small-size) }
-.edit label > :is(select, input, textarea) { box-sizing: border-box; width: 100% }
-.edit .note { margin: 0; color: var(--lt-muted); font-size: var(--kit-small-size) }
-.item-actions { display: flex; flex-wrap: wrap; gap: 6px }
-
-.state { max-width: 560px; margin: 48px auto; padding: 0 16px; text-align: center; color: var(--lt-muted) }
-.state h2 { margin: 0 0 8px; color: var(--lt-text); font-size: var(--kit-heading-size); font-weight: var(--lt-weight-strong) }
-.state p { margin: 0 0 8px }
-.state pre { margin: 8px 0 12px; padding: 10px 12px; overflow-x: auto; border: 1px solid var(--lt-line); border-radius: var(--lt-radius); background: var(--lt-surface-quiet); color: var(--lt-text); text-align: left; font-size: var(--kit-small-size) }
-.state code, .view > .note code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace }
-.view > .note { margin: 0; color: var(--lt-muted); font-size: var(--kit-small-size); overflow-wrap: anywhere }
-.rows { margin: 12px 0 0; padding: 0; list-style: none; border: 1px solid var(--lt-line); border-radius: var(--lt-radius-panel); background: var(--lt-surface) }
-.row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--lt-line) }
-.row:first-child { border-top: 0 }
-.row a { color: var(--lt-brand-ink); overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px }
-.row .meta { color: var(--lt-muted); font-size: var(--kit-small-size) }
-.row .lt-btn { margin-left: auto }
-/* Medium widths: the row keeps one Tag (its kind) so the Summary keeps one line; the side column still lists them all. */
-@media (max-width: 1080px) {
-  .item-labels .lt-chip:nth-of-type(n + 2), .item-labels .more { display: none }
-}
-@media (max-width: 860px) {
-  .shell { grid-template-columns: minmax(0, 1fr); gap: 0 }
-  .side { position: static; gap: 6px; max-height: none; padding: 12px 0 0; overflow: visible }
-  .side-h, .side-tags, .side-reach { display: none }
-  /* Categories become one row that scrolls sideways, so twelve long names never push the list down. */
-  .side-list { flex-direction: row; gap: 4px; overflow-x: auto; scrollbar-width: none }
-  .side-list .lt-list-item { flex: none; width: auto }
-  .toolbar { position: static; flex-wrap: wrap; padding-top: 8px }
-  .toolbar .lt-segmented { flex: 1 1 auto }
-  .toolbar input[type="search"] { flex: 1 1 100%; order: 3 }
-  .item { grid-template-areas: "head head" "text text" "labels meta" "full full"; gap: 4px 12px; padding: 10px 12px }
-  .item-labels { justify-content: flex-start; min-width: 0 }
-  .edit { grid-template-columns: minmax(0, 1fr) }
-}
-`
+export const PAGE_CSS = PORTAL_CSS
 
 export interface PageOptions {
   mode: 'panel' | 'site'
@@ -112,7 +19,7 @@ export interface PageOptions {
   lang: Lang | 'auto'
   /** `data-lt-theme` on <html>. */
   scheme: 'auto' | 'light' | 'dark'
-  /** Panel: the Portal draws the title bar (`theme.header: "bar"`), so the page drops its own. */
+  /** Panel: accepted for Portal contract compatibility; the split-workspace always renders its compact 48px topbar. */
   headerBar?: boolean
   /** Panel: CSP nonce for the scripts. */
   nonce?: string
@@ -139,11 +46,8 @@ function inlineJson(value: unknown): string {
 export function renderPage(o: PageOptions): string {
   const t = translator(o.lang === 'auto' ? 'en' : o.lang)
   const site = o.mode === 'site'
+  const panel = !site
   const nonce = o.nonce ? ` nonce="${esc(o.nonce)}"` : ''
-  const subtitle = site
-    ? 'Repositories I starred on GitHub and posts I saved on X, sorted into Categories by starsieve.'
-    : 'GitHub stars and X likes and bookmarks, sorted into Categories'
-  const header = o.headerBar ? '' : `<header class="app-header"><div class="brand-copy"><h1 data-i18n="Stars">${esc(t('Stars'))}</h1><span class="subtitle" data-i18n="${esc(subtitle)}">${esc(t(subtitle))}</span></div></header>`
   const boot = {
     mode: o.mode,
     lang: o.lang,
@@ -159,6 +63,13 @@ export function renderPage(o: PageOptions): string {
   // In a same-origin iframe the Portal's nav script is out of reach, so the Panel loads the tooltip script itself.
   const tips = site ? '' : `<script${nonce} src="/_shared/local-tools.js"></script>`
   const htmlLang = o.lang === 'zh' ? 'zh-CN' : 'en'
+  const panelViews = panel
+    ? `<nav class="sw-seg" id="view-tabs" role="tablist" aria-label="${esc(t('Views'))}" data-i18n-aria-label="Views" hidden>
+      <a role="tab" href="#items" data-view="items" aria-selected="true"><span data-i18n="Items">${esc(t('Items'))}</span></a>
+      <a role="tab" href="#skipped" data-view="skipped" aria-selected="false"><span data-i18n="Skipped">${esc(t('Skipped'))}</span> <span class="sw-seg-cnt" id="skipped-count">0</span></a>
+    </nav>`
+    : ''
+
   return `<!DOCTYPE html>
 <html lang="${htmlLang}" data-lt-theme="${esc(o.scheme)}">
 <head>
@@ -166,13 +77,94 @@ export function renderPage(o: PageOptions): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="Stars">${esc(t('Stars'))}</title>
 ${styles}
-<style>${PAGE_CSS}</style>
+<style>${PORTAL_CSS}</style>
 </head>
 <body>
-${header}
-<div id="top"></div>
-<main id="main"><noscript><p class="state">${esc(t('This page needs JavaScript.'))}</p></noscript></main>
-<div class="lt-open-toast" id="toast" role="status" aria-live="polite" hidden></div>
+<header class="sw-topbar">
+  <div class="sw-topbar-inner">
+    <button class="sw-icon-btn" id="toggle-nav" type="button" title="${esc(t('Toggle sidebar (⌘B)'))}" data-i18n-title="Toggle sidebar (⌘B)" aria-label="${esc(t('Toggle sidebar'))}" data-i18n-aria-label="Toggle sidebar">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+    </button>
+    <a class="sw-brand" href="#items" id="brand-home">
+      <span class="sw-brand-dot"></span>
+      <span data-i18n="Stars">${esc(t('Stars'))}</span>
+      <span class="sw-badge" id="nav-total">0</span>
+    </a>
+    ${panelViews}
+    <div class="sw-seg" role="group" aria-label="${esc(t('Source'))}" data-i18n-aria-label="Source" id="source-seg">
+      <button type="button" data-src="all" aria-pressed="true"><span data-i18n="All">${esc(t('All'))}</span> <span class="sw-seg-cnt" id="cnt-all"></span></button>
+      <button type="button" data-src="github" aria-pressed="false">GitHub <span class="sw-seg-cnt" id="cnt-gh"></span></button>
+      <button type="button" data-src="x" aria-pressed="false">X <span class="sw-seg-cnt" id="cnt-x"></span></button>
+    </div>
+    <div class="sw-search">
+      <svg class="sw-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="q" type="search" placeholder="${esc(t('Search repos, summaries, tags, language or topics…'))}" data-i18n-placeholder="Search repos, summaries, tags, language or topics…" aria-label="${esc(t('Search'))}" data-i18n-aria-label="Search" autocomplete="off">
+      <span class="sw-search-right">
+        <button class="sw-clear" id="q-clear" type="button" hidden aria-label="${esc(t('Clear search'))}" data-i18n-aria-label="Clear search">×</button>
+        <span class="sw-kbd">/</span>
+      </span>
+    </div>
+  </div>
+</header>
+
+<section class="sw-panel-shell" id="state-view"${site ? ' hidden' : ''}><noscript><p class="sw-state">${esc(t('This page needs JavaScript.'))}</p></noscript></section>
+
+<div class="sw-workspace" id="workspace"${panel ? ' hidden' : ''}>
+  <aside class="sw-scroll sw-pane-nav" id="pane-nav" aria-label="${esc(t('Filters'))}" data-i18n-aria-label="Filters">
+    <div>
+      <div class="sw-side-h">
+        <span data-i18n="Category">${esc(t('Category'))}</span>
+        <span class="sw-scope-badge" id="cat-scope-badge" hidden></span>
+      </div>
+      <div class="sw-nav-group" id="cat-list"></div>
+    </div>
+    <div class="sw-side-extra" id="status-section">
+      <div class="sw-side-h"><span data-i18n="Status">${esc(t('Status'))}</span></div>
+      <div class="sw-nav-group" id="status-list"></div>
+    </div>
+    <div class="sw-side-extra" id="tag-section">
+      <div class="sw-side-h"><span data-i18n="Top tags">${esc(t('Top tags'))}</span></div>
+      <div class="sw-tag-cloud" id="tag-cloud"></div>
+    </div>
+    <div class="sw-side-extra" id="lang-section">
+      <div class="sw-side-h"><span data-i18n="Languages">${esc(t('Languages'))}</span></div>
+      <div class="sw-nav-group" id="lang-list"></div>
+    </div>
+    ${panel ? '<div class="sw-side-extra sw-reach" id="reach" hidden></div>' : ''}
+  </aside>
+
+  <main class="sw-pane-list">
+    <div class="sw-list-bar">
+      <div class="sw-bar-group">
+        <span class="sw-result-cnt" id="result-cnt" aria-live="polite"></span>
+        <div id="active-chips" style="display:flex;flex-wrap:wrap;gap:5px;align-items:center"></div>
+      </div>
+      <div class="sw-bar-group">
+        <select class="sw-select" id="lang-select" aria-label="${esc(t('Language'))}" data-i18n-aria-label="Language"></select>
+        <select class="sw-select" id="sort-select" aria-label="${esc(t('Sort'))}" data-i18n-aria-label="Sort">
+          <option value="recent" data-i18n="Recently added">${esc(t('Recently added'))}</option>
+          <option value="stars" data-i18n="Most stars">${esc(t('Most stars'))}</option>
+          <option value="name" data-i18n="Name A–Z">${esc(t('Name A–Z'))}</option>
+        </select>
+      </div>
+    </div>
+    <div class="sw-list-body" id="list-body"></div>
+    <div class="sw-list-foot">
+      <span data-i18n="j / k navigate · o open · c copy link">${esc(t('j / k navigate · o open · c copy link'))}</span>
+      <span data-i18n="/ search · ⌘B sidebar">${esc(t('/ search · ⌘B sidebar'))}</span>
+    </div>
+  </main>
+
+  <aside class="sw-scroll sw-pane-inspector" id="inspector"></aside>
+</div>
+
+${panel ? '<section class="sw-panel-shell" id="view-skipped" hidden></section>' : ''}
+
+<div class="sw-backdrop" id="mobile-modal" hidden>
+  <div class="sw-sheet" id="mobile-sheet"></div>
+</div>
+<div class="sw-toast" id="toast" role="status" aria-live="polite" hidden></div>
+
 <script type="application/json" id="starsieve-boot">${inlineJson(boot)}</script>
 ${tips}
 <script type="module"${nonce}>

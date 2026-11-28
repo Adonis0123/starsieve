@@ -27,6 +27,8 @@ export interface ViewItem {
   /** null: no Classification yet. */
   category: string | null
   tags: string[]
+  /** GitHub repository topics. */
+  topics?: string[]
   language: string | null
   /** When it was saved, for "Recently added": star time; for X, when starsieve first saw it. */
   addedAt: string
@@ -99,6 +101,7 @@ export async function panelData(storeDir: string): Promise<PanelData> {
         url: item.url,
         description: item.description,
         language: item.language,
+        topics: item.topics,
         addedAt: item.starredAt,
         signals: ['star'],
         stars: item.stargazers,
@@ -158,6 +161,7 @@ export function siteData(doc: PublicDoc, categories: string[]): SiteData {
         description: p.description,
         category: p.category,
         tags: p.tags,
+        topics: p.topics,
         language: p.language,
         addedAt: p.addedAt,
         stars: p.stargazers,
