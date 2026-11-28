@@ -349,6 +349,9 @@ body { font-family: var(--lt-font); font-size: 16px; font-weight: 400; line-heig
 /* Controls written as links (a.lt-btn, a.lt-chip, …) look like their button form: no underline. */
 :is(a.lt-btn, a.lt-chip, a.lt-seg-item, a.lt-list-item) { text-decoration: none }
 .lt-btn-sm { min-height: var(--lt-control-height-sm); padding: 0 12px; font-size: 12px; font-weight: 500 }
+.lt-btn-icon { width: var(--lt-control-height-sm); min-height: var(--lt-control-height-sm); padding: 0; border-color: transparent; color: var(--lt-muted); background: transparent; font-size: 16px }
+.lt-btn-icon:hover:not(:disabled) { border-color: transparent; color: var(--lt-text); background: var(--lt-hover-tint) }
+.lt-btn-icon:active:not(:disabled) { background: var(--lt-press-tint) }
 .lt-btn:disabled, .lt-seg-item:disabled, .lt-chip:disabled { cursor: not-allowed; opacity: .5 }
 
 /* Selectable families: segmented group, chips, sidebar list items and underline tabs.

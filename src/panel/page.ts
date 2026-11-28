@@ -1,6 +1,6 @@
-// The one split-workspace page for the Panel and the public site: 48px topbar, 3-pane master-detail workspace,
-// boot JSON, and the inlined portal.css + client.js. Colors and tokens come from the Portal's /_shared/local-tools.css
-// (--kit-*/--lt-* tokens); the site cannot reach the Portal, so `site build` passes that stylesheet's text to inline.
+// The one split-workspace page for the Panel and the public site: compact topbar, 3-pane master-detail workspace,
+// boot JSON, and the inlined portal.css + client.js. Colors and shared controls (.lt-*) come from the Portal's
+// /_shared/local-tools.css; the site cannot reach the Portal, so `site build` passes that stylesheet's text to inline.
 import { readFileSync } from 'node:fs'
 import { dictFor, type Lang, translator, ZH } from './i18n.ts'
 import type { SiteData } from './view.ts'
@@ -19,7 +19,7 @@ export interface PageOptions {
   lang: Lang | 'auto'
   /** `data-lt-theme` on <html>. */
   scheme: 'auto' | 'light' | 'dark'
-  /** Panel: accepted for Portal contract compatibility; the split-workspace always renders its compact 48px topbar. */
+  /** Panel: accepted for Portal contract compatibility; the split-workspace always renders its compact topbar. */
   headerBar?: boolean
   /** Panel: CSP nonce for the scripts. */
   nonce?: string
@@ -64,9 +64,9 @@ export function renderPage(o: PageOptions): string {
   const tips = site ? '' : `<script${nonce} src="/_shared/local-tools.js"></script>`
   const htmlLang = o.lang === 'zh' ? 'zh-CN' : 'en'
   const panelViews = panel
-    ? `<nav class="sw-seg" id="view-tabs" role="tablist" aria-label="${esc(t('Views'))}" data-i18n-aria-label="Views" hidden>
-      <a role="tab" href="#items" data-view="items" aria-selected="true"><span data-i18n="Items">${esc(t('Items'))}</span></a>
-      <a role="tab" href="#skipped" data-view="skipped" aria-selected="false"><span data-i18n="Skipped">${esc(t('Skipped'))}</span> <span class="sw-seg-cnt" id="skipped-count">0</span></a>
+    ? `<nav class="lt-segmented" id="view-tabs" role="tablist" aria-label="${esc(t('Views'))}" data-i18n-aria-label="Views" hidden>
+      <a class="lt-seg-item" role="tab" href="#items" data-view="items" aria-selected="true"><span data-i18n="Items">${esc(t('Items'))}</span></a>
+      <a class="lt-seg-item" role="tab" href="#skipped" data-view="skipped" aria-selected="false"><span data-i18n="Skipped">${esc(t('Skipped'))}</span> <span class="lt-count" id="skipped-count">0</span></a>
     </nav>`
     : ''
 
@@ -82,25 +82,25 @@ ${styles}
 <body>
 <header class="sw-topbar">
   <div class="sw-topbar-inner">
-    <button class="sw-icon-btn" id="toggle-nav" type="button" title="${esc(t('Toggle sidebar (⌘B)'))}" data-i18n-title="Toggle sidebar (⌘B)" aria-label="${esc(t('Toggle sidebar'))}" data-i18n-aria-label="Toggle sidebar">
+    <button class="lt-btn lt-btn-icon" id="toggle-nav" type="button" data-tip="${esc(t('Toggle sidebar (⌘B)'))}" data-i18n-tip="Toggle sidebar (⌘B)" aria-label="${esc(t('Toggle sidebar'))}" data-i18n-aria-label="Toggle sidebar">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
     </button>
     <a class="sw-brand" href="#items" id="brand-home">
       <span class="sw-brand-dot"></span>
       <span data-i18n="Stars">${esc(t('Stars'))}</span>
-      <span class="sw-badge" id="nav-total">0</span>
+      <span class="lt-badge" id="nav-total">0</span>
     </a>
     ${panelViews}
-    <div class="sw-seg" role="group" aria-label="${esc(t('Source'))}" data-i18n-aria-label="Source" id="source-seg">
-      <button type="button" data-src="all" aria-pressed="true"><span data-i18n="All">${esc(t('All'))}</span> <span class="sw-seg-cnt" id="cnt-all"></span></button>
-      <button type="button" data-src="github" aria-pressed="false">GitHub <span class="sw-seg-cnt" id="cnt-gh"></span></button>
-      <button type="button" data-src="x" aria-pressed="false">X <span class="sw-seg-cnt" id="cnt-x"></span></button>
+    <div class="lt-segmented" role="group" aria-label="${esc(t('Source'))}" data-i18n-aria-label="Source" id="source-seg">
+      <button class="lt-seg-item" type="button" data-src="all" aria-pressed="true"><span data-i18n="All">${esc(t('All'))}</span> <span class="lt-count" id="cnt-all"></span></button>
+      <button class="lt-seg-item" type="button" data-src="github" aria-pressed="false">GitHub <span class="lt-count" id="cnt-gh"></span></button>
+      <button class="lt-seg-item" type="button" data-src="x" aria-pressed="false">X <span class="lt-count" id="cnt-x"></span></button>
     </div>
     <div class="sw-search">
       <svg class="sw-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input id="q" type="search" placeholder="${esc(t('Search repos, summaries, tags, language or topics…'))}" data-i18n-placeholder="Search repos, summaries, tags, language or topics…" aria-label="${esc(t('Search'))}" data-i18n-aria-label="Search" autocomplete="off">
+      <input class="lt-field sw-search-input" id="q" type="search" placeholder="${esc(t('Search repos, summaries, tags, language or topics…'))}" data-i18n-placeholder="Search repos, summaries, tags, language or topics…" aria-label="${esc(t('Search'))}" data-i18n-aria-label="Search" autocomplete="off">
       <span class="sw-search-right">
-        <button class="sw-clear" id="q-clear" type="button" hidden aria-label="${esc(t('Clear search'))}" data-i18n-aria-label="Clear search">×</button>
+        <button class="lt-btn lt-btn-icon sw-clear" id="q-clear" type="button" hidden aria-label="${esc(t('Clear search'))}" data-i18n-aria-label="Clear search">×</button>
         <span class="sw-kbd">/</span>
       </span>
     </div>
@@ -114,7 +114,7 @@ ${styles}
     <div>
       <div class="sw-side-h">
         <span data-i18n="Category">${esc(t('Category'))}</span>
-        <span class="sw-scope-badge" id="cat-scope-badge" hidden></span>
+        <span class="lt-badge is-accent" id="cat-scope-badge" hidden></span>
       </div>
       <div class="sw-nav-group" id="cat-list"></div>
     </div>
@@ -137,11 +137,11 @@ ${styles}
     <div class="sw-list-bar">
       <div class="sw-bar-group">
         <span class="sw-result-cnt" id="result-cnt" aria-live="polite"></span>
-        <div id="active-chips" style="display:flex;flex-wrap:wrap;gap:5px;align-items:center"></div>
+        <div class="sw-chip-row" id="active-chips"></div>
       </div>
       <div class="sw-bar-group">
-        <select class="sw-select" id="lang-select" aria-label="${esc(t('Language'))}" data-i18n-aria-label="Language"></select>
-        <select class="sw-select" id="sort-select" aria-label="${esc(t('Sort'))}" data-i18n-aria-label="Sort">
+        <select class="lt-field" id="lang-select" aria-label="${esc(t('Language'))}" data-i18n-aria-label="Language"></select>
+        <select class="lt-field" id="sort-select" aria-label="${esc(t('Sort'))}" data-i18n-aria-label="Sort">
           <option value="recent" data-i18n="Recently added">${esc(t('Recently added'))}</option>
           <option value="stars" data-i18n="Most stars">${esc(t('Most stars'))}</option>
           <option value="name" data-i18n="Name A–Z">${esc(t('Name A–Z'))}</option>
@@ -163,7 +163,7 @@ ${panel ? '<section class="sw-panel-shell" id="view-skipped" hidden></section>' 
 <div class="sw-backdrop" id="mobile-modal" hidden>
   <div class="sw-sheet" id="mobile-sheet"></div>
 </div>
-<div class="sw-toast" id="toast" role="status" aria-live="polite" hidden></div>
+<div class="lt-open-toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script type="application/json" id="starsieve-boot">${inlineJson(boot)}</script>
 ${tips}

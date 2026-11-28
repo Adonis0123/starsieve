@@ -3,7 +3,8 @@
 // Boot data comes from <script type="application/json" id="starsieve-boot">:
 //   { mode: "panel" | "site", lang: "en" | "zh" | "auto", dict, dicts?, base, token, data? }
 // Panel fetches data from `${base}/api/state` and writes through `${base}/api/override` and `/api/unskip`.
-// Site renders inline public data read-only. Every string is escaped and every link passes safeUrl().
+// Site renders inline public data read-only. Styling uses shared /_shared/local-tools.css (.lt-*) controls;
+// every string is escaped and every link passes safeUrl().
 
 export const NONE = 'starsieve:not-classified'
 
@@ -206,6 +207,12 @@ function signalLabel(item, t) {
   return names.length ? `X · ${names.join(' · ')}` : 'X'
 }
 
+function langDotHtml(language, withTip) {
+  const color = LANG_COLORS[language] || 'var(--kit-faint)'
+  const tip = withTip ? ` data-tip="${esc(language)}"` : ''
+  return `<span class="sw-lang-dot" data-lt-allow-color style="background:${color}"${tip}></span>`
+}
+
 function avatarHtml(item, sizeCls, mode) {
   if (item.source === 'x') return `<span class="sw-avatar ${sizeCls}">${X_MARK}</span>`
   const owner = item.owner || (item.title.includes('/') ? item.title.split('/')[0] : item.title)
@@ -223,22 +230,22 @@ function statusFlagsHtml(item, ctx) {
   const panel = ctx.mode === 'panel'
   const out = []
   if (item.category === null) {
-    out.push(`<span class="sw-flag sw-flag-outline">${esc(t('Not classified'))}</span>`)
+    out.push(`<span class="lt-badge is-outline">${esc(t('Not classified'))}</span>`)
   }
   if (item.needsReview) {
-    out.push(`<span class="sw-flag sw-flag-warn" data-tip="${esc(t('The Classifier was not sure about this one'))}">${esc(t('Needs review'))}</span>`)
+    out.push(`<span class="lt-badge is-warn" data-tip="${esc(t('The Classifier was not sure about this one'))}">${esc(t('Needs review'))}</span>`)
   }
   if (panel && item.visibility === 'private' && !item.repoPrivate) {
-    out.push(`<span class="sw-flag sw-flag-arch" data-tip="${esc(t('Never published'))}">${esc(t('Private'))}</span>`)
+    out.push(`<span class="lt-badge" data-tip="${esc(t('Never published'))}">${esc(t('Private'))}</span>`)
   }
   if (panel && item.repoPrivate) {
-    out.push(`<span class="sw-flag sw-flag-arch" data-tip="${esc(t('A private repository is never published'))}">${esc(t('Private repository'))}</span>`)
+    out.push(`<span class="lt-badge" data-tip="${esc(t('A private repository is never published'))}">${esc(t('Private repository'))}</span>`)
   }
   if (panel && item.locked) {
-    out.push(`<span class="sw-flag sw-flag-outline" data-tip="${esc(t('Changed by hand; the Classifier never overwrites it'))}">${esc(t('Locked'))}</span>`)
+    out.push(`<span class="lt-badge is-outline" data-tip="${esc(t('Changed by hand; the Classifier never overwrites it'))}">${esc(t('Locked'))}</span>`)
   }
   if (item.archived) {
-    out.push(`<span class="sw-flag sw-flag-arch">${esc(t('Archived'))}</span>`)
+    out.push(`<span class="lt-badge">${esc(t('Archived'))}</span>`)
   }
   return out.join('')
 }
@@ -251,9 +258,9 @@ export function rowHtml(item, ctx) {
   const flags = statusFlagsHtml(it, ctx)
   const rightMeta =
     it.source === 'github'
-      ? (it.language ? `<span class="sw-lang-dot" style="background:${LANG_COLORS[it.language] || '#888'}" title="${esc(it.language)}"></span>` : '') +
+      ? (it.language ? langDotHtml(it.language, true) : '') +
         (typeof it.stars === 'number' ? `<span>★ ${esc(compact(it.stars))}</span>` : '')
-      : '<span class="sw-src-pill">X</span>'
+      : '<span class="lt-badge">X</span>'
   const titleHtml =
     it.source === 'github' && it.owner
       ? `<span class="sw-owner">${esc(it.owner)}/</span>${esc(it.repo)}`
@@ -291,12 +298,12 @@ export function inspectorHtml(item, ctx) {
   const mdLink = href ? `[${it.title}](${href}) — ${it.summary}` : `${it.title} — ${it.summary}`
 
   const actions = [
-    href ? `<a class="sw-btn sw-btn-primary" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(t('Open link ↗'))}</a>` : '',
-    href ? `<button class="sw-btn" type="button" data-copy="${esc(href)}">${esc(t('Copy URL'))}</button>` : '',
-    it.source === 'github' && href ? `<button class="sw-btn" type="button" data-clone="${esc(href)}">git clone</button>` : '',
-    `<button class="sw-btn" type="button" data-copy="${esc(mdLink)}">${esc(t('Copy MD'))}</button>`,
+    href ? `<a class="lt-btn lt-btn-sm lt-btn-primary" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(t('Open link ↗'))}</a>` : '',
+    href ? `<button class="lt-btn lt-btn-sm" type="button" data-copy="${esc(href)}">${esc(t('Copy URL'))}</button>` : '',
+    it.source === 'github' && href ? `<button class="lt-btn lt-btn-sm" type="button" data-clone="${esc(href)}">git clone</button>` : '',
+    `<button class="lt-btn lt-btn-sm" type="button" data-copy="${esc(mdLink)}">${esc(t('Copy MD'))}</button>`,
     ctx.editable
-      ? `<button class="sw-btn" type="button" data-edit="${esc(it.key)}" aria-label="${esc(t('Edit {name}', { name: it.title }))}">${esc(t('Edit'))}</button>`
+      ? `<button class="lt-btn lt-btn-sm" type="button" data-edit="${esc(it.key)}" aria-label="${esc(t('Edit {name}', { name: it.title }))}">${esc(t('Edit'))}</button>`
       : '',
   ].filter(Boolean)
 
@@ -307,15 +314,15 @@ export function inspectorHtml(item, ctx) {
     : ''
 
   const tagsHtml = it.tags.length
-    ? `<div class="sw-card"><div class="sw-label">${esc(t('Tags'))}</div><div style="display:flex;flex-wrap:wrap;gap:5px">${it.tags
-        .map((tg) => `<button class="sw-tag${ctx.tag === tg ? ' is-active' : ''}" type="button" data-tag="${esc(tg)}" aria-pressed="${ctx.tag === tg ? 'true' : 'false'}">${esc(tg)}</button>`)
+    ? `<div class="sw-card"><div class="sw-label">${esc(t('Tags'))}</div><div class="sw-chip-row">${it.tags
+        .map((tg) => `<button class="lt-chip lt-chip-sm" type="button" data-tag="${esc(tg)}" aria-pressed="${ctx.tag === tg ? 'true' : 'false'}">${esc(tg)}</button>`)
         .join('')}</div></div>`
     : ''
 
   const topicsHtml = it.topics.length
-    ? `<div class="sw-card"><div class="sw-label">Topics</div><div style="display:flex;flex-wrap:wrap;gap:4px">${it.topics
+    ? `<div class="sw-card"><div class="sw-label">Topics</div><div class="sw-chip-row">${it.topics
         .slice(0, 16)
-        .map((tp) => `<button class="sw-tag" type="button" data-topic="${esc(tp)}">${esc(tp)}</button>`)
+        .map((tp) => `<button class="lt-chip lt-chip-sm" type="button" data-topic="${esc(tp)}">${esc(tp)}</button>`)
         .join('')}</div></div>`
     : ''
 
@@ -325,10 +332,10 @@ export function inspectorHtml(item, ctx) {
         .map((r) => {
           const rn = normalizeItem(r)
           return (
-            `<button class="sw-rel-btn" type="button" data-select="${esc(rn.key)}">` +
+            `<button class="sw-rel-item" data-lt-plain type="button" data-select="${esc(rn.key)}">` +
               avatarHtml(rn, 'sw-avatar-22', ctx.mode) +
               `<span class="sw-rel-name">${esc(rn.title)}</span>` +
-              `<span class="sw-cnt" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace">${typeof rn.stars === 'number' ? '★ ' + esc(compact(rn.stars)) : 'X'}</span>` +
+              `<span class="lt-count sw-mono">${typeof rn.stars === 'number' ? '★ ' + esc(compact(rn.stars)) : 'X'}</span>` +
             `</button>`
           )
         })
@@ -341,15 +348,15 @@ export function inspectorHtml(item, ctx) {
       `<div style="min-width:0;flex:1">` +
         `<h2 class="sw-insp-title">${titleHtml}</h2>` +
         `<div class="sw-insp-sub">` +
-          `<span class="sw-src-pill">${esc(signalLabel(it, t))}</span>` +
-          `<span>${esc(it.category ?? t('Not classified'))}</span>` +
-          (it.language ? `<span><span class="sw-lang-dot" style="background:${LANG_COLORS[it.language] || '#888'};margin-right:4px"></span>${esc(it.language)}</span>` : '') +
-          (typeof it.stars === 'number' ? `<span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace">★ ${it.stars.toLocaleString()}</span>` : '') +
-          (it.addedAt ? `<span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace">${esc(it.addedAt.slice(0, 10))}</span>` : '') +
+          `<span class="lt-badge">${esc(signalLabel(it, t))}</span>` +
+          (it.category !== null ? `<span>${esc(it.category)}</span>` : '') +
+          (it.language ? `<span>${langDotHtml(it.language, false)}${esc(it.language)}</span>` : '') +
+          (typeof it.stars === 'number' ? `<span class="sw-mono">★ ${it.stars.toLocaleString()}</span>` : '') +
+          (it.addedAt ? `<span class="sw-mono">${esc(it.addedAt.slice(0, 10))}</span>` : '') +
           flags +
         `</div>` +
       `</div>` +
-      (ctx.isMobile ? `<button class="sw-btn" type="button" data-close-mobile="1">${esc(t('Close'))}</button>` : '') +
+      (ctx.isMobile ? `<button class="lt-btn lt-btn-sm" type="button" data-close-mobile="1">${esc(t('Close'))}</button>` : '') +
     `</div>` +
     `<div class="sw-insp-actions">${actions.join('')}</div>` +
     `<div class="sw-card"><div class="sw-label">${esc(t('Summary'))}</div><p class="sw-text">${esc(summaryBody)}</p>${it.description ? `<p class="sw-en">${esc(it.description)}</p>` : ''}</div>` +
@@ -372,15 +379,15 @@ export function editFormHtml(item, ctx) {
   return `<div class="sw-card">
 <form class="sw-edit" data-edit-form data-key="${esc(item.key)}">
   <h3 class="sw-edit-title">${esc(item.title)}</h3>
-  <label>${esc(t('Category'))}<select class="sw-field" name="category">${none}${options}</select></label>
-  <label>${esc(t('Tags'))}<input class="sw-field" name="tags" value="${esc(item.tags.join(', '))}" placeholder="${esc(t('Comma separated, at most 6'))}" autocomplete="off"></label>
-  <label>${esc(t('Summary'))}<textarea class="sw-field" name="summary" rows="3" maxlength="80">${esc(item.summary)}</textarea></label>
-  <label>${esc(t('Visibility'))}<select class="sw-field" name="visibility"><option value="public"${vis === 'public' ? ' selected' : ''}>${esc(t('Public'))}</option><option value="private"${vis === 'private' ? ' selected' : ''}>${esc(t('Private'))}</option></select></label>
+  <label>${esc(t('Category'))}<select class="lt-field" name="category">${none}${options}</select></label>
+  <label>${esc(t('Tags'))}<input class="lt-field" name="tags" value="${esc(item.tags.join(', '))}" placeholder="${esc(t('Comma separated, at most 6'))}" autocomplete="off"></label>
+  <label>${esc(t('Summary'))}<textarea class="lt-field" name="summary" rows="3" maxlength="80">${esc(item.summary)}</textarea></label>
+  <label>${esc(t('Visibility'))}<select class="lt-field" name="visibility"><option value="public"${vis === 'public' ? ' selected' : ''}>${esc(t('Public'))}</option><option value="private"${vis === 'private' ? ' selected' : ''}>${esc(t('Private'))}</option></select></label>
   ${item.repoPrivate ? `<p class="sw-note">${esc(t('A private repository is never published'))}</p>` : ''}
   <p class="sw-note">${esc(t('Saving locks it: the Classifier never overwrites it.'))}</p>
-  <div class="sw-insp-actions" style="margin-bottom:0">
-    <button type="submit" class="sw-btn sw-btn-primary">${esc(t('Save'))}</button>
-    <button type="button" class="sw-btn" data-cancel="${esc(item.key)}">${esc(t('Cancel'))}</button>
+  <div class="sw-insp-actions sw-insp-actions-end">
+    <button type="submit" class="lt-btn lt-btn-sm lt-btn-primary">${esc(t('Save'))}</button>
+    <button type="button" class="lt-btn lt-btn-sm" data-cancel="${esc(item.key)}">${esc(t('Cancel'))}</button>
   </div>
 </form>
 </div>`
@@ -416,7 +423,7 @@ export function mountSplitPortal(cfg) {
   const t = makeT(dict)
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n)
   for (const el of document.querySelectorAll('[data-i18n-placeholder]')) el.setAttribute('placeholder', t(el.dataset.i18nPlaceholder))
-  for (const el of document.querySelectorAll('[data-i18n-title]')) el.setAttribute('title', t(el.dataset.i18nTitle))
+  for (const el of document.querySelectorAll('[data-i18n-tip]')) el.setAttribute('data-tip', t(el.dataset.i18nTip))
   for (const el of document.querySelectorAll('[data-i18n-aria-label]')) el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel))
 
   const panel = cfg.mode === 'panel'
@@ -575,26 +582,26 @@ export function mountSplitPortal(cfg) {
     if (state.category && state.category !== NONE && !visibleCats.includes(state.category)) visibleCats.push(state.category)
 
     $('cat-list').innerHTML =
-      `<button class="sw-nav-btn" type="button" data-cat="" aria-pressed="${state.category === null}"><span class="sw-nav-label">${esc(t('All categories'))}</span><span class="sw-cnt">${scoped.length}</span></button>` +
+      `<button class="lt-list-item" type="button" data-cat="" aria-pressed="${state.category === null}"><span class="sw-nav-label">${esc(t('All categories'))}</span><span class="lt-count">${scoped.length}</span></button>` +
       visibleCats
         .map(
           (c) =>
-            `<button class="sw-nav-btn" type="button" data-cat="${esc(c)}" aria-pressed="${state.category === c}"><span class="sw-nav-label">${esc(c)}</span><span class="sw-cnt">${catMap.get(c) || 0}</span></button>`,
+            `<button class="lt-list-item" type="button" data-cat="${esc(c)}" aria-pressed="${state.category === c}"><span class="sw-nav-label">${esc(c)}</span><span class="lt-count">${catMap.get(c) || 0}</span></button>`,
         )
         .join('')
 
     const statusRows = []
     if (panel && (pendingCount > 0 || state.category === NONE)) {
       statusRows.push(
-        `<button class="sw-nav-btn" type="button" data-cat="${NONE}" aria-pressed="${state.category === NONE}"><span class="sw-nav-label">${esc(t('Not classified'))}</span><span class="sw-cnt">${pendingCount}</span></button>`,
+        `<button class="lt-list-item" type="button" data-cat="${NONE}" aria-pressed="${state.category === NONE}"><span class="sw-nav-label">${esc(t('Not classified'))}</span><span class="lt-count">${pendingCount}</span></button>`,
       )
     }
     statusRows.push(
-      `<button class="sw-nav-btn" type="button" data-status="review" aria-pressed="${state.status === 'review'}"><span class="sw-nav-label">${esc(t('Needs review'))}</span><span class="sw-cnt">${reviewCount}</span></button>`,
+      `<button class="lt-list-item" type="button" data-status="review" aria-pressed="${state.status === 'review'}"><span class="sw-nav-label">${esc(t('Needs review'))}</span><span class="lt-count">${reviewCount}</span></button>`,
     )
     if (state.source !== 'x') {
       statusRows.push(
-        `<button class="sw-nav-btn" type="button" data-status="archived" aria-pressed="${state.status === 'archived'}"><span class="sw-nav-label">${esc(t('Archived'))}</span><span class="sw-cnt">${archivedCount}</span></button>`,
+        `<button class="lt-list-item" type="button" data-status="archived" aria-pressed="${state.status === 'archived'}"><span class="sw-nav-label">${esc(t('Archived'))}</span><span class="lt-count">${archivedCount}</span></button>`,
       )
     }
     $('status-list').innerHTML = statusRows.join('')
@@ -605,7 +612,7 @@ export function mountSplitPortal(cfg) {
     }
     $('tag-section').hidden = topTags.length === 0
     $('tag-cloud').innerHTML = topTags
-      .map(([tg]) => `<button class="sw-tag${state.tag === tg ? ' is-active' : ''}" type="button" data-tag="${esc(tg)}" aria-pressed="${state.tag === tg}">${esc(tg)}</button>`)
+      .map(([tg]) => `<button class="lt-chip lt-chip-sm" type="button" data-tag="${esc(tg)}" aria-pressed="${state.tag === tg}">${esc(tg)}</button>`)
       .join('')
 
     const topLangs = languageCounts(scoped, 8)
@@ -614,9 +621,9 @@ export function mountSplitPortal(cfg) {
     $('lang-list').innerHTML = topLangs
       .map(
         ([l, c]) =>
-          `<button class="sw-nav-btn" type="button" data-lang="${esc(l)}" aria-pressed="${state.lang === l}">` +
-            `<span class="sw-nav-label"><span class="sw-lang-dot" style="background:${LANG_COLORS[l] || '#888'}"></span>${esc(l)}</span>` +
-            `<span class="sw-cnt">${c}</span>` +
+          `<button class="lt-list-item" type="button" data-lang="${esc(l)}" aria-pressed="${state.lang === l}">` +
+            `<span class="sw-nav-label">${langDotHtml(l, false)}${esc(l)}</span>` +
+            `<span class="lt-count">${c}</span>` +
           `</button>`,
       )
       .join('')
@@ -629,7 +636,7 @@ export function mountSplitPortal(cfg) {
           ? t('{list} backfill: {seen} read, back to {date}', { list, seen: r.seen, date: r.earliestPostedAt.slice(0, 10) })
           : t('{list} backfill: {seen} read', { list, seen: r.seen })
         const end = r.reachedEnd ? t('reached the end') : r.finished ? t('stopped before the end') : t('interrupted')
-        return `<p data-tip="${esc(t('X lists are not ordered by post time, so completeness stays unknown'))}">${esc(text)} <span class="sw-flag ${r.reachedEnd ? 'sw-flag-ok' : 'sw-flag-warn'}">${esc(end)}</span></p>`
+        return `<p data-tip="${esc(t('X lists are not ordered by post time, so completeness stays unknown'))}">${esc(text)} <span class="lt-badge ${r.reachedEnd ? 'is-ok' : 'is-warn'}">${esc(end)}</span></p>`
       })
       reach.innerHTML = lines.join('')
       reach.hidden = !lines.length
@@ -655,15 +662,15 @@ export function mountSplitPortal(cfg) {
     if (state.q) chips.push({ k: 'q', label: `"${state.q}"` })
 
     $('active-chips').innerHTML =
-      chips.map((c) => `<button class="sw-active-chip" type="button" data-clear="${c.k}">${esc(c.label)} ×</button>`).join('') +
-      (chips.length ? `<button class="sw-link-btn" type="button" data-reset="1">${esc(t('Clear filters'))}</button>` : '')
+      chips.map((c) => `<button class="lt-chip lt-chip-sm" type="button" aria-pressed="true" data-clear="${c.k}">${esc(c.label)} ×</button>`).join('') +
+      (chips.length ? `<button class="lt-btn-link" type="button" data-reset="1">${esc(t('Clear filters'))}</button>` : '')
 
     const slice = currentList.slice(0, state.limit)
     const remain = currentList.length - slice.length
 
     if (!slice.length) {
       $('list-body').innerHTML = `<div class="sw-empty"><p style="margin:0 0 10px">${esc(t('No Items match'))}</p>${
-        chips.length ? `<button class="sw-btn" type="button" data-reset="1">${esc(t('Clear filters'))}</button>` : ''
+        chips.length ? `<button class="lt-btn lt-btn-sm" type="button" data-reset="1">${esc(t('Clear filters'))}</button>` : ''
       }</div>`
       renderInspector(null)
       return
@@ -673,7 +680,7 @@ export function mountSplitPortal(cfg) {
     $('list-body').innerHTML =
       slice.map((it) => rowHtml(it, rowCtx)).join('') +
       (remain > 0
-        ? `<div class="sw-more"><button class="sw-btn" type="button" data-more="1">${esc(t('Load more ({count} remaining)', { count: remain }))}</button></div>`
+        ? `<div class="sw-more"><button class="lt-btn lt-btn-sm" type="button" data-more="1">${esc(t('Load more ({count} remaining)', { count: remain }))}</button></div>`
         : '')
 
     renderInspector(activeItem)
@@ -695,7 +702,7 @@ export function mountSplitPortal(cfg) {
         return `<li class="sw-skipped-row" data-skipped="${esc(s.id)}">
 ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(s.id)}</a>` : `<span>${esc(s.id)}</span>`}
 <span class="sw-skipped-meta">${esc(t('Skipped {date}', { date: s.skippedAt.slice(0, 10) }))}</span>
-${editable ? `<button type="button" class="sw-btn" data-unskip="${esc(s.id)}" data-tip="${esc(t('The next X collection stores it again as pending'))}">${esc(t('Unskip'))}</button>` : ''}
+${editable ? `<button type="button" class="lt-btn lt-btn-sm" data-unskip="${esc(s.id)}" data-tip="${esc(t('The next X collection stores it again as pending'))}">${esc(t('Unskip'))}</button>` : ''}
 </li>`
       })
       .join('')
@@ -790,7 +797,7 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
         stateHtml(
           t('Could not load Stars'),
           `<p>${esc(String(e.message || e))}</p><p>${esc(t('Check that the Portal is running, then retry.'))}</p>`,
-          `<button type="button" class="sw-btn sw-btn-primary" data-retry="1">${esc(t('Retry'))}</button>`,
+          `<button type="button" class="lt-btn lt-btn-primary" data-retry="1">${esc(t('Retry'))}</button>`,
         ),
       )
       return
@@ -802,7 +809,7 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
         stateHtml(
           t('No store set up'),
           `<p>${esc(t('Tell the Panel where your Private Store is, in {path}:', { path: st.configPath }))}</p><pre><code>${esc('{ "storePath": "~/path/to/stars-private" }')}</code></pre><p>${esc(t('Then reload this page.'))}</p>`,
-          `<button type="button" class="sw-btn" data-retry="1">${esc(t('Reload'))}</button>`,
+          `<button type="button" class="lt-btn" data-retry="1">${esc(t('Reload'))}</button>`,
         ),
       )
       return
@@ -812,7 +819,7 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
         stateHtml(
           t('Could not read the store'),
           `<p>${esc(st.error?.message ?? '')}</p>${st.next ? `<p>${esc(t('Next step:'))} <code>${esc(st.next)}</code></p>` : ''}`,
-          `<button type="button" class="sw-btn sw-btn-primary" data-retry="1">${esc(t('Retry'))}</button>`,
+          `<button type="button" class="lt-btn lt-btn-primary" data-retry="1">${esc(t('Retry'))}</button>`,
         ),
       )
       return
