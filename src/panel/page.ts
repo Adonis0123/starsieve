@@ -83,12 +83,11 @@ ${styles}
 <header class="sw-topbar">
   <div class="sw-topbar-inner">
     <button class="lt-btn lt-btn-icon" id="toggle-nav" type="button" data-tip="${esc(t('Toggle sidebar (⌘B)'))}" data-i18n-tip="Toggle sidebar (⌘B)" aria-label="${esc(t('Toggle sidebar'))}" data-i18n-aria-label="Toggle sidebar">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
     </button>
     <a class="sw-brand" href="#items" id="brand-home">
       <span class="sw-brand-dot"></span>
       <span data-i18n="Stars">${esc(t('Stars'))}</span>
-      <span class="lt-badge" id="nav-total">0</span>
     </a>
     ${panelViews}
     <div class="lt-segmented" role="group" aria-label="${esc(t('Source'))}" data-i18n-aria-label="Source" id="source-seg">
@@ -163,6 +162,7 @@ ${panel ? '<section class="sw-panel-shell" id="view-skipped" hidden></section>' 
 <div class="sw-backdrop" id="mobile-modal" hidden>
   <div class="sw-sheet" id="mobile-sheet"></div>
 </div>
+<div class="lt-menu sw-ctx-menu" id="ctx-menu" role="menu" hidden></div>
 <div class="lt-open-toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script type="application/json" id="starsieve-boot">${inlineJson(boot)}</script>

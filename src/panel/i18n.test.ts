@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 // @ts-expect-error client.js is the Panel's plain browser script and ships no type declarations
-import { categoryCounts, formChange, getRelated, inspectorHtml, makeT, matches, NONE, normalizeItem, rowHtml, safeUrl, sortItems } from './client.js'
+import { categoryCounts, contextMenuHtml, formChange, getRelated, inspectorHtml, makeT, matches, NONE, normalizeItem, rowHtml, safeUrl, sortItems } from './client.js'
 import { ZH } from './i18n.ts'
 
 const read = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8')
@@ -99,6 +99,21 @@ describe('client filters', () => {
     const plain = inspectorHtml(item('acme/beta', { url: 'https://evil.dev/acme/beta' }), ctx)
     assert.ok(!plain.includes('<a '), plain)
     assert.ok(!plain.includes('evil.dev'), plain)
+    const linkedRow = rowHtml(item('acme/alpha', { url: 'https://github.com/acme/alpha' }), { t: makeT({}), mode: 'site', selectedKey: null })
+    assert.match(linkedRow, /<a href="https:\/\/github\.com\/acme\/alpha" target="_blank" rel="noopener noreferrer"/)
+    assert.match(linkedRow, /class="lt-btn lt-btn-sm" href="https:\/\/github\.com\/acme\/alpha"/)
+    const xRow = rowHtml(item('@dev', { source: 'x', url: 'https://x.com/dev/status/1', addedAt: '2026-11-28T00:00:00Z' }), { t: makeT({}), mode: 'site', selectedKey: null })
+    assert.match(xRow, /<span>2026-11-28<\/span>/)
+    assert.ok(!xRow.includes('<span class="lt-badge">X</span>'))
+    const plainRow = rowHtml(item('acme/beta', { url: 'https://evil.dev/acme/beta' }), { t: makeT({}), mode: 'site', selectedKey: null })
+    assert.ok(!plainRow.includes('<a '), plainRow)
+    assert.ok(!plainRow.includes('evil.dev'), plainRow)
+    const menuOk = contextMenuHtml(item('acme/alpha', { url: 'https://github.com/acme/alpha' }), { t: makeT({}), editable: true })
+    assert.match(menuOk, /role="menuitem" href="https:\/\/github\.com\/acme\/alpha"/)
+    assert.match(menuOk, /data-clone="https:\/\/github\.com\/acme\/alpha"/)
+    assert.match(menuOk, /data-edit="acme\/alpha"/)
+    const menuBad = contextMenuHtml(item('acme/beta', { url: 'https://evil.dev/acme/beta' }), { t: makeT({}), editable: false })
+    assert.equal(menuBad, '')
   })
 
   it('shows saved X post text and Edit in the Panel only, and keeps Panel free of external avatar img or inline onerror', () => {

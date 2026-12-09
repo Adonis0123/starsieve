@@ -37,6 +37,9 @@ const LANG_COLORS = {
 const X_MARK =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>'
 
+const COPY_MARK =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>'
+
 export function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 }
@@ -255,16 +258,28 @@ export function rowHtml(item, ctx) {
   const it = normalizeItem(item)
   const { t } = ctx
   const panel = ctx.mode === 'panel'
+  const href = safeUrl(it.url)
   const flags = statusFlagsHtml(it, ctx)
   const rightMeta =
     it.source === 'github'
       ? (it.language ? langDotHtml(it.language, true) : '') +
         (typeof it.stars === 'number' ? `<span>★ ${esc(compact(it.stars))}</span>` : '')
-      : '<span class="lt-badge">X</span>'
-  const titleHtml =
+      : it.addedAt
+        ? `<span>${esc(it.addedAt.slice(0, 10))}</span>`
+        : ''
+  const rowActions = href
+    ? `<span class="sw-row-actions">` +
+        `<button class="lt-btn lt-btn-icon" type="button" data-copy="${esc(href)}" data-tip="${esc(t('Copy link'))}" aria-label="${esc(t('Copy link'))}">${COPY_MARK}</button>` +
+        `<a class="lt-btn lt-btn-sm" href="${esc(href)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(t('Open {name}', { name: it.title }))}">${esc(t('Open ↗'))}</a>` +
+      `</span>`
+    : ''
+  const titleInner =
     it.source === 'github' && it.owner
       ? `<span class="sw-owner">${esc(it.owner)}/</span>${esc(it.repo)}`
       : esc(it.title)
+  const titleHtml = href
+    ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${titleInner}<span class="sw-sr-only">${esc(t('(opens in a new tab)'))}</span></a>`
+    : titleInner
   const summaryText =
     it.summary ||
     it.description ||
@@ -274,7 +289,7 @@ export function rowHtml(item, ctx) {
     `<div class="sw-row${ctx.selectedKey === it.key ? ' is-selected' : ''}" data-select="${esc(it.key)}">` +
       avatarHtml(it, 'sw-avatar-28', ctx.mode) +
       `<div class="sw-row-title-line"><span class="sw-row-title">${titleHtml}</span>${flags}</div>` +
-      `<div class="sw-row-meta">${rightMeta}</div>` +
+      `<div class="sw-row-right"><span class="sw-row-meta">${rightMeta}</span>${rowActions}</div>` +
       `<div class="sw-row-sum">${esc(summaryText)}</div>` +
     `</div>`
   )
@@ -298,10 +313,10 @@ export function inspectorHtml(item, ctx) {
   const mdLink = href ? `[${it.title}](${href}) — ${it.summary}` : `${it.title} — ${it.summary}`
 
   const actions = [
-    href ? `<a class="lt-btn lt-btn-sm lt-btn-primary" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(t('Open link ↗'))}</a>` : '',
-    href ? `<button class="lt-btn lt-btn-sm" type="button" data-copy="${esc(href)}">${esc(t('Copy URL'))}</button>` : '',
-    it.source === 'github' && href ? `<button class="lt-btn lt-btn-sm" type="button" data-clone="${esc(href)}">git clone</button>` : '',
-    `<button class="lt-btn lt-btn-sm" type="button" data-copy="${esc(mdLink)}">${esc(t('Copy MD'))}</button>`,
+    href ? `<a class="lt-btn lt-btn-sm lt-btn-primary" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(t('Open ↗'))}</a>` : '',
+    href ? `<button class="lt-btn lt-btn-sm" type="button" data-copy="${esc(href)}">${esc(t('Copy link'))}</button>` : '',
+    it.source === 'github' && href ? `<button class="lt-btn lt-btn-sm" type="button" data-clone="${esc(href)}" data-tip="${esc(t('Copy git clone command'))}">Clone</button>` : '',
+    `<button class="lt-btn lt-btn-sm" type="button" data-copy="${esc(mdLink)}" data-tip="${esc(t('Copy Markdown link'))}">MD</button>`,
     ctx.editable
       ? `<button class="lt-btn lt-btn-sm" type="button" data-edit="${esc(it.key)}" aria-label="${esc(t('Edit {name}', { name: it.title }))}">${esc(t('Edit'))}</button>`
       : '',
@@ -335,7 +350,7 @@ export function inspectorHtml(item, ctx) {
             `<button class="sw-rel-item" data-lt-plain type="button" data-select="${esc(rn.key)}">` +
               avatarHtml(rn, 'sw-avatar-22', ctx.mode) +
               `<span class="sw-rel-name">${esc(rn.title)}</span>` +
-              `<span class="lt-count sw-mono">${typeof rn.stars === 'number' ? '★ ' + esc(compact(rn.stars)) : 'X'}</span>` +
+              `<span class="lt-count sw-mono">${typeof rn.stars === 'number' ? '★ ' + esc(compact(rn.stars)) : esc(rn.addedAt ? rn.addedAt.slice(5, 10) : '')}</span>` +
             `</button>`
           )
         })
@@ -365,6 +380,37 @@ export function inspectorHtml(item, ctx) {
     topicsHtml +
     relHtml
   )
+}
+
+/** Right-click context menu for a row or related item (uses shared .lt-menu + .lt-btn classes). */
+export function contextMenuHtml(item, ctx) {
+  if (!item) return ''
+  const it = normalizeItem(item)
+  const { t } = ctx
+  const href = safeUrl(it.url)
+  const mdLink = href ? `[${it.title}](${href}) — ${it.summary}` : `${it.title} — ${it.summary}`
+  const rows = []
+  if (href) {
+    rows.push(
+      `<a class="lt-btn lt-btn-ghost lt-btn-sm" role="menuitem" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(t('Open ↗'))}</a>`,
+      `<button class="lt-btn lt-btn-ghost lt-btn-sm" role="menuitem" type="button" data-copy="${esc(href)}">${esc(t('Copy link'))}</button>`,
+    )
+    if (it.source === 'github') {
+      rows.push(
+        `<button class="lt-btn lt-btn-ghost lt-btn-sm" role="menuitem" type="button" data-clone="${esc(href)}">${esc(t('Copy git clone command'))}</button>`,
+      )
+    }
+    rows.push(
+      `<button class="lt-btn lt-btn-ghost lt-btn-sm" role="menuitem" type="button" data-copy="${esc(mdLink)}">${esc(t('Copy Markdown link'))}</button>`,
+    )
+  }
+  if (ctx.editable) {
+    if (rows.length) rows.push('<div class="sw-ctx-sep" role="separator"></div>')
+    rows.push(
+      `<button class="lt-btn lt-btn-ghost lt-btn-sm" role="menuitem" type="button" data-edit="${esc(it.key)}">${esc(t('Edit'))}</button>`,
+    )
+  }
+  return rows.join('')
 }
 
 /** The edit form inside the inspector; fields mirror `starsieve override` options. */
@@ -528,7 +574,6 @@ export function mountSplitPortal(cfg) {
   function syncTopCounts() {
     const ghTotal = items.filter((i) => i.source === 'github').length
     const xTotal = items.length - ghTotal
-    $('nav-total').textContent = String(items.length)
     $('cnt-all').textContent = String(items.length)
     $('cnt-gh').textContent = String(ghTotal)
     $('cnt-x').textContent = String(xTotal)
@@ -711,7 +756,7 @@ ${editable ? `<button type="button" class="lt-btn lt-btn-sm" data-unskip="${esc(
     )}</p><ul class="sw-skipped-rows">${rows}</ul></div>`
   }
 
-  function selectKey(key, scrollIntoView) {
+  function selectKey(key, scrollIntoView, silentMobile = false) {
     const it = itemByKey.get(key)
     if (!it) return
     state.selectedKey = key
@@ -722,7 +767,7 @@ ${editable ? `<button type="button" class="lt-btn lt-btn-sm" data-unskip="${esc(
       if (hit && scrollIntoView) r.scrollIntoView({ block: 'nearest' })
     })
     renderInspector(it)
-    if (window.innerWidth <= 860) {
+    if (!silentMobile && window.innerWidth <= 860) {
       const ctx = {
         t,
         mode: cfg.mode,
@@ -828,7 +873,47 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
     hydrate(st.data)
   }
 
+  function hideContextMenu() {
+    const menu = $('ctx-menu')
+    if (menu) menu.hidden = true
+  }
+
+  function showContextMenu(it, x, y) {
+    const menu = $('ctx-menu')
+    if (!menu) return false
+    const html = contextMenuHtml(it, { t, editable })
+    if (!html) return false
+    menu.innerHTML = html
+    menu.hidden = false
+    const pad = 8
+    const left = Math.max(pad, Math.min(x, window.innerWidth - menu.offsetWidth - pad))
+    const top = Math.max(pad, Math.min(y, window.innerHeight - menu.offsetHeight - pad))
+    menu.style.left = `${left}px`
+    menu.style.top = `${top}px`
+    menu.querySelector('[role="menuitem"]')?.focus()
+    return true
+  }
+
+  document.addEventListener('contextmenu', (e) => {
+    if (e.shiftKey || !data) {
+      hideContextMenu()
+      return
+    }
+    const row = e.target.closest('.sw-row[data-select], .sw-rel-item[data-select]')
+    if (!row) {
+      hideContextMenu()
+      return
+    }
+    const it = itemByKey.get(row.dataset.select)
+    if (!it) return
+    selectKey(it.key, false, true)
+    if (showContextMenu(it, e.clientX, e.clientY)) e.preventDefault()
+  })
+
   document.addEventListener('click', async (e) => {
+    const inCtx = Boolean(e.target.closest('#ctx-menu'))
+    if (inCtx) hideContextMenu()
+    else if ($('ctx-menu') && !$('ctx-menu').hidden) hideContextMenu()
     const retry = e.target.closest('[data-retry]')
     if (retry) {
       load()
@@ -903,15 +988,15 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
       renderList()
       return
     }
-    const sel = e.target.closest('[data-select]')
-    if (sel && data) {
-      selectKey(sel.dataset.select, false)
-      return
-    }
     const cp = e.target.closest('[data-copy]')
     if (cp) {
       navigator.clipboard?.writeText(cp.dataset.copy)
       toast(t('Copied to clipboard'))
+      return
+    }
+    const sel = e.target.closest('[data-select]')
+    if (sel && data) {
+      selectKey(sel.dataset.select, false, Boolean(e.target.closest('a[href]')))
       return
     }
     const cl = e.target.closest('[data-clone]')
@@ -986,6 +1071,14 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
       $('mobile-modal').hidden = true
       return
     }
+  })
+
+  document.addEventListener('dblclick', (e) => {
+    const row = e.target.closest('.sw-row[data-select]')
+    if (!row || !data || e.target.closest('a, button')) return
+    const it = itemByKey.get(row.dataset.select)
+    const href = it ? safeUrl(it.url) : null
+    if (href) window.open(href, '_blank', 'noopener,noreferrer')
   })
 
   document.addEventListener('submit', async (e) => {
@@ -1063,8 +1156,29 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
   $('mobile-modal').onclick = (e) => {
     if (e.target === $('mobile-modal')) $('mobile-modal').hidden = true
   }
+  $('list-body').addEventListener('scroll', hideContextMenu, { passive: true })
+  window.addEventListener('resize', hideContextMenu)
+  window.addEventListener('blur', hideContextMenu)
 
   document.addEventListener('keydown', (e) => {
+    const menu = $('ctx-menu')
+    if (menu && !menu.hidden) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        hideContextMenu()
+        return
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const items = [...menu.querySelectorAll('[role="menuitem"]')]
+        if (items.length) {
+          const cur = items.indexOf(document.activeElement)
+          const next = e.key === 'ArrowDown' ? (cur + 1) % items.length : (cur - 1 + items.length) % items.length
+          items[next].focus()
+        }
+        return
+      }
+    }
     const tag = document.activeElement?.tagName
     const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {

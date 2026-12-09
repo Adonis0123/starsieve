@@ -364,6 +364,8 @@ body { font-family: var(--lt-font); font-size: 16px; font-weight: 400; line-heig
 .lt-chip { border-color: var(--lt-line); background: var(--lt-surface) }
 /* Small chip for dense rows (list metadata, inline counts). */
 .lt-chip.lt-chip-sm { gap: 4px; min-height: 24px; padding: 0 8px; font-size: 12px }
+/* Buttons inside a menu (.lt-menu) read left to right, full width. */
+.lt-menu .lt-btn { justify-content: flex-start; width: 100% }
 .lt-list-item { display: flex; width: 100%; min-height: 36px; justify-content: space-between; font-size: 14px }
 .lt-seg-item:hover:not(:disabled), .lt-chip:hover:not(:disabled), .lt-list-item:hover:not(:disabled) { color: var(--lt-text); background: var(--lt-hover-tint) }
 .lt-seg-item:active:not(:disabled), .lt-chip:active:not(:disabled), .lt-list-item:active:not(:disabled) { background: var(--lt-press-tint) }
