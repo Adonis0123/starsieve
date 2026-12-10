@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Entry point: parse, dispatch, print text or the --json envelope, map errors to exit codes.
 import { realpathSync } from 'node:fs'
-import { readFile as readFileAsync } from 'node:fs/promises'
+import { readFile as readFileAsync, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { classify } from '../classify/runner.ts'
@@ -222,7 +222,20 @@ export async function main(argv: string[], options: MainOptions = {}): Promise<n
     }
     const store = flag('store')!
     let userConfig: UserConfig | undefined
-    const config = async () => (userConfig ??= (await loadUserConfig(options.configPath ?? defaultUserConfigPath())) ?? {})
+    const config = async () => {
+      if (userConfig !== undefined) return userConfig
+      const cfgPath = options.configPath ?? defaultUserConfigPath()
+      const snapshot = !options.configPath ? process.env.STARSIEVE_CONFIG_SNAPSHOT : undefined
+      try {
+        userConfig = (await loadUserConfig(cfgPath)) ?? {}
+        return userConfig
+      } finally {
+        // One-shot frozen config snapshot created by the Panel: remove right after reading so Portal restarts leave no stray files.
+        if (snapshot && snapshot === cfgPath) {
+          await rm(snapshot, { force: true }).catch(() => undefined)
+        }
+      }
+    }
     const storeOrConfig = async () => {
       const s = flag('store') ?? (await config()).storePath
       if (!s) throw new UsageError(`${found.key} needs --store <dir>, or "storePath" in ${options.configPath ?? defaultUserConfigPath()}`)

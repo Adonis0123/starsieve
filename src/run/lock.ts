@@ -10,8 +10,9 @@
 // so contention ends with one holder instead of everyone stepping back.
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readdir, rm, stat } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 
 export class LockedError extends Error {}
 
@@ -78,6 +79,96 @@ export async function lockClaims(path: string): Promise<{ name: string; pid: num
     const m = name.startsWith(prefix) ? CLAIM.exec(name.slice(prefix.length)) : null
     return m ? [{ name, pid: Number(m[1]) }] : []
   })
+}
+
+export interface LockMeta {
+  pid: number
+  scope: 'github' | 'full'
+  store: string
+  startedAt: string
+}
+
+/** Resolves symlinks (e.g. /var -> /private/var on macOS) when the path exists, else normalizes to an absolute path. */
+export function canonicalPath(p: string): string {
+  const abs = resolve(p)
+  try {
+    return realpathSync(abs)
+  } catch {
+    return abs
+  }
+}
+
+const lockMetaPath = (lockPath: string) => `${lockPath}.meta.json`
+
+/** Records which job owns `lockPath`; call only while holding the lock so readers can recover scope/store across restarts. */
+export async function writeLockMeta(
+  lockPath: string,
+  meta: { pid: number; scope: 'github' | 'full'; store: string; startedAt?: string },
+): Promise<void> {
+  const doc: LockMeta = {
+    pid: meta.pid,
+    scope: meta.scope,
+    store: canonicalPath(meta.store),
+    startedAt: meta.startedAt ?? new Date().toISOString(),
+  }
+  const target = lockMetaPath(lockPath)
+  const tmp = `${target}.${meta.pid}.${randomUUID()}.tmp`
+  await mkdir(dirname(target), { recursive: true })
+  await writeFile(tmp, `${JSON.stringify(doc)}\n`, { mode: 0o600 })
+  await rename(tmp, target)
+}
+
+/** Removes the sidecar lock metadata before releasing the lock. */
+export async function clearLockMeta(lockPath: string, expectedPid?: number): Promise<void> {
+  const target = lockMetaPath(lockPath)
+  if (expectedPid !== undefined) {
+    const raw = await readFile(target, 'utf8').catch(() => undefined)
+    if (raw !== undefined) {
+      try {
+        const parsed = JSON.parse(raw) as Partial<LockMeta>
+        if (parsed.pid !== expectedPid) return
+      } catch {}
+    }
+  }
+  await rm(target, { force: true })
+}
+
+async function readVerifiedLockMeta(lockPath: string, holderPid: number): Promise<LockMeta | undefined> {
+  const raw = await readFile(lockMetaPath(lockPath), 'utf8').catch(() => undefined)
+  if (!raw) return undefined
+  try {
+    const o = JSON.parse(raw) as Record<string, unknown>
+    if (o.pid !== holderPid) return undefined
+    if (o.scope !== 'github' && o.scope !== 'full') return undefined
+    if (typeof o.store !== 'string' || !o.store) return undefined
+    if (typeof o.startedAt !== 'string' || !o.startedAt) return undefined
+    return { pid: holderPid, scope: o.scope, store: canonicalPath(o.store), startedAt: o.startedAt }
+  } catch {
+    return undefined
+  }
+}
+
+/** Read-only check: whether any live (non-recycled) process currently holds a claim on `path`. Never creates or deletes claims. */
+export async function isLockHeld(
+  path: string,
+  probe: ProcessProbe = systemProbe,
+): Promise<{ held: boolean; pid?: number; meta?: LockMeta }> {
+  const dir = dirname(path)
+  let fallbackPid: number | undefined
+  for (const c of await lockClaims(path)) {
+    if (!probe.alive(c.pid)) continue
+    const s = await stat(join(dir, c.name)).catch((e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : undefined))
+    if (s === null) continue
+    if (s && Date.now() - s.mtimeMs >= REUSE_AGE_MS) {
+      const started = await probe.startedAt(c.pid)
+      if (started !== undefined && started > s.mtimeMs + START_SLACK_MS) continue
+    }
+    // Prefer the claim whose PID matches the verified sidecar metadata so a queued waiter never hides the active holder.
+    const meta = await readVerifiedLockMeta(path, c.pid)
+    if (meta) return { held: true, pid: c.pid, meta }
+    if (fallbackPid === undefined) fallbackPid = c.pid
+  }
+  return fallbackPid !== undefined ? { held: true, pid: fallbackPid } : { held: false }
 }
 
 interface Live {

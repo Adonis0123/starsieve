@@ -48,22 +48,96 @@ ${body}
   return value
 }
 
-/** Page-side: every article on screen as a RawRow. Runs inside the page. */
-const EXTRACT = `() => [...document.querySelectorAll("article")].map((a) => ({
-  hrefs: [...a.querySelectorAll("a[href]")].map((x) => x.getAttribute("href")),
-  timeHref: a.querySelector("time")?.closest("a")?.getAttribute("href") ?? null,
-  datetime: a.querySelector("time")?.getAttribute("datetime") ?? null,
-  text: a.querySelector('[data-testid="tweetText"]')?.innerText ?? "",
-  hasMediaElement: !!a.querySelector('[data-testid="tweetPhoto"],[data-testid="videoPlayer"],[data-testid="videoComponent"]'),
-  article: (() => {
-    const cover = a.querySelector('[data-testid="article-cover-image"]');
-    const card = cover && cover.parentElement;
-    if (!card) return [];
-    return [...card.querySelectorAll("*")]
-      .filter((e) => !cover.contains(e) && e.children.length === 0 && (e.innerText || "").trim())
-      .map((e) => e.innerText.trim());
-  })(),
-}))`
+/**
+ * Page-side: every top-level article on screen as a RawRow. Runs inside the page.
+ * Supports both X's legacy DOM (data-testid + <time>) and X's newer DOM (nested <article> for quoted posts,
+ * div[lang][dir="auto"] for body text, no data-testid or <time>).
+ */
+const EXTRACT = `() => {
+  const STATUS_RE = /^\\/[^/]+\\/status\\/\\d+$/;
+  const MEDIA_SRC_RE = /pbs\\.twimg\\.com\\/(?:media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\\//;
+  const readText = (el) => {
+    if (!el) return "";
+    if (!el.querySelector("button")) return (el.innerText || "").trim();
+    const clone = el.cloneNode(true);
+    for (const b of clone.querySelectorAll("button")) b.remove();
+    for (const br of clone.querySelectorAll("br")) br.replaceWith("\\n");
+    for (const img of clone.querySelectorAll("img[alt]")) img.replaceWith(img.getAttribute("alt") || "");
+    return (clone.textContent || "").trim();
+  };
+  return [...document.querySelectorAll("article")]
+    .filter((a) => !a.parentElement?.closest("article"))
+    .map((a) => {
+      const own = (el) => !!el && el.closest("article") === a;
+      const ownLinks = [...a.querySelectorAll("a[href]")].filter(own);
+      const hrefs = ownLinks.map((x) => x.getAttribute("href"));
+      const ownTime = [...a.querySelectorAll("time")].find(own) ?? null;
+      const legacyTimeHref = ownTime?.closest("a")?.getAttribute("href") ?? null;
+      const fallbackTimeLink = ownLinks.find(
+        (l) => STATUS_RE.test(l.getAttribute("href") || "") && !l.querySelector("img") && (l.innerText || "").trim().length > 0,
+      );
+      const timeHref = legacyTimeHref ?? fallbackTimeLink?.getAttribute("href") ?? null;
+      const ownHref = (timeHref && STATUS_RE.test(timeHref)) ? timeHref : (hrefs.find((h) => STATUS_RE.test(h || "")) ?? null);
+      const textEl =
+        [...a.querySelectorAll('[data-testid="tweetText"]')].find(own) ??
+        [...a.querySelectorAll('div[lang][dir="auto"]')].find(own) ??
+        null;
+      const legacyCover = [...a.querySelectorAll('[data-testid="article-cover-image"]')].find(own) ?? null;
+      const newCover = [...a.querySelectorAll('img[alt="Article cover image"]')].find(own) ?? null;
+      const articleCardLink =
+        newCover?.closest("a") ??
+        (ownHref
+          ? ownLinks.find((l) => l.getAttribute("href") === ownHref && l.querySelector("img") && l.querySelector('div[dir="auto"]'))
+          : null) ??
+        null;
+      const article = (() => {
+        if (legacyCover && legacyCover.parentElement) {
+          const card = legacyCover.parentElement;
+          return [...card.querySelectorAll("*")]
+            .filter((e) => !legacyCover.contains(e) && e.children.length === 0 && (e.innerText || "").trim())
+            .map((e) => e.innerText.trim());
+        }
+        if (!articleCardLink) return [];
+        return [...articleCardLink.querySelectorAll('div[dir="auto"]')]
+          .filter((d) => {
+            if (!own(d) || !(d.innerText || "").trim()) return false;
+            const ancestor = d.parentElement?.closest('div[dir="auto"]');
+            return !ancestor || !articleCardLink.contains(ancestor);
+          })
+          .map((d) => d.innerText.trim());
+      })();
+      const hasMediaElement =
+        [...a.querySelectorAll('[data-testid="tweetPhoto"],[data-testid="videoPlayer"],[data-testid="videoComponent"],video')].some(own) ||
+        [...a.querySelectorAll("img")].some((img) => {
+          if (!own(img) || img === newCover || (articleCardLink && articleCardLink.contains(img))) return false;
+          return MEDIA_SRC_RE.test(img.getAttribute("src") || "");
+        });
+      return {
+        hrefs,
+        timeHref,
+        datetime: ownTime?.getAttribute("datetime") ?? null,
+        text: readText(textEl),
+        hasMediaElement,
+        article,
+      };
+    });
+}`
+
+/** Page-side empty-list detector: supports legacy `[data-testid="emptyState"]` and X's newer timeline empty card. */
+const EMPTY_STATE_EXPR = `(() => {
+  if (document.querySelector('[data-testid="emptyState"]')) return true;
+  if (document.querySelector("article")) return false;
+  if (document.querySelector('[role="progressbar"]')) return false;
+  if (!document.querySelector('[role="tab"][aria-selected="true"]')) return false;
+  const section = document.querySelector("main section");
+  if (!section) return false;
+  const hasHeading = [...section.querySelectorAll("h1, h2, h3")].some(
+    (h) => !h.classList.contains("sr-only") && (h.innerText || "").trim().length > 0,
+  );
+  const hasDesc = [...section.querySelectorAll("p")].some((p) => (p.innerText || "").trim().length > 0);
+  const hasActionBtn = !!section.querySelector("button");
+  return hasHeading && hasDesc && !hasActionBtn;
+})()`
 
 const resume = (spaceId: number) => `const task = await taskSpace(${spaceId});
 const page = task.page("p1");`
@@ -86,15 +160,21 @@ for (let attempt = 1; attempt <= 3; attempt++) {
 if (lastError) throw new Error("cannot open ${url} after 3 tries: " + (lastError.message ?? lastError));
 let ready = true;
 await page.waitForFunction(
-  () => document.querySelector("article") || document.querySelector('[data-testid="emptyState"]') || /^\\/(i\\/jf\\/|i\\/flow\\/login|login)/.test(location.pathname),
+  () => document.querySelector("article") || ${EMPTY_STATE_EXPR} || /^\\/(i\\/jf\\/|i\\/flow\\/login|login|logout)/.test(location.pathname),
   undefined,
   { timeout: 20000 },
 ).catch(() => { ready = false; });
-const state = await page.evaluate(() => ({
-  url: location.href,
-  empty: !!document.querySelector('[data-testid="emptyState"]'),
-  selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("href") ?? null,
-}));
+const state = await page.evaluate(() => {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const selectedIdx = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+  const selected = selectedIdx >= 0 ? tabs[selectedIdx] : null;
+  return {
+    url: location.href,
+    empty: ${EMPTY_STATE_EXPR},
+    selectedTab: selected?.getAttribute("href") ?? null,
+    selectedTabIndex: selectedIdx,
+  };
+});
 out({ ready, ...state, expectedTab: ${JSON.stringify(path)}, rows: await page.evaluate(${EXTRACT}) });`
 }
 
@@ -124,6 +204,9 @@ out({ spaceId: task.spaceId });`)
       }
       if (typeof r.selectedTab === 'string' && r.selectedTab !== r.expectedTab) {
         throw new BrowserError(`${url}: selected tab is ${r.selectedTab}, expected ${String(r.expectedTab)}`)
+      }
+      if (list === 'likes' && r.selectedTab === null && r.selectedTabIndex === 0) {
+        throw new BrowserError(`${url}: Bookmarks tab is selected instead of Likes`)
       }
       return { rows: (r.rows as RawRow[]) ?? [], empty: r.empty === true }
     },

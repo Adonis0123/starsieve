@@ -28,6 +28,7 @@ export interface UserConfig {
 export type ReadmeTitle = string | { en?: string; zh?: string }
 
 export function defaultUserConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.STARSIEVE_CONFIG_PATH) return env.STARSIEVE_CONFIG_PATH
   return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'starsieve', 'config.json')
 }
 

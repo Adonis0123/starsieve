@@ -7,6 +7,7 @@
 // every string is escaped and every link passes safeUrl().
 
 export const NONE = 'starsieve:not-classified'
+export const STALE_AFTER_MS = 26 * 60 * 60 * 1000
 
 const LANG_COLORS = {
   TypeScript: '#3178C6',
@@ -455,6 +456,303 @@ export function formChange(item, form) {
   return change
 }
 
+/** Language-sensitive relative time via native Intl.RelativeTimeFormat. */
+export function formatRelativeTime(iso, locale, t, nowMs = Date.now()) {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return ''
+  const diffSec = Math.round((ms - nowMs) / 1000)
+  if (Math.abs(diffSec) < 45) return t('just now')
+  const rtf = new Intl.RelativeTimeFormat(locale || 'en', { numeric: 'auto', style: 'short' })
+  const abs = Math.abs(diffSec)
+  if (abs < 3600) return rtf.format(Math.round(diffSec / 60), 'minute')
+  if (abs < 86400) return rtf.format(Math.round(diffSec / 3600), 'hour')
+  if (abs < 86400 * 30) return rtf.format(Math.round(diffSec / 86400), 'day')
+  if (abs < 86400 * 365) return rtf.format(Math.round(diffSec / (86400 * 30)), 'month')
+  return rtf.format(Math.round(diffSec / (86400 * 365)), 'year')
+}
+
+/** Exact local timestamp via native Intl.DateTimeFormat. */
+export function formatAbsoluteTime(iso, locale) {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return ''
+  return new Intl.DateTimeFormat(locale || 'en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ms))
+}
+
+function formatCompactLocalTime(iso, nowMs) {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return ''
+  const d = new Date(ms)
+  const n = new Date(nowMs)
+  const p = (x) => String(x).padStart(2, '0')
+  const hm = `${p(d.getHours())}:${p(d.getMinutes())}`
+  if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return hm
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
+}
+
+function stepDisplayName(step, t) {
+  switch (step) {
+    case 'check': return t('Checking store')
+    case 'collect-github': return t('Collecting GitHub')
+    case 'collect-x': return t('Collecting X')
+    case 'classify': return t('Classifying')
+    case 'publish': return t('Publishing')
+    case 'site': return t('Building site')
+    case 'private': return t('Saving store')
+    case 'public': return t('Pushing public')
+    case 'pr': return t('Opening PR')
+    case 'wait-merge': return t('Waiting merge')
+    case 'lists-sync': return t('Syncing lists')
+    default: return step
+  }
+}
+
+/** Re-evaluates staleness against client clock so a long-open tab flips to stale even on 304 responses. */
+export function effectiveSyncOverall(sync, nowMs = Date.now()) {
+  if (!sync) return 'never'
+  if (sync.running) return 'running'
+  if (sync.overall === 'ok') {
+    const ref = sync.lastSuccessAt || sync.lastAttemptAt || sync.latestDataAt
+    if (ref && nowMs - Date.parse(ref) > STALE_AFTER_MS) return 'stale'
+  }
+  return sync.overall || 'never'
+}
+
+/** Compact label, dot tone, and spinner flag for the topbar sync status button. */
+export function syncButtonSummary(sync, ctx) {
+  const { t, locale, offline, fetchError, submitting, nowMs = Date.now() } = ctx
+  if (offline) return { label: t('Connection lost'), tone: 'warn', spinning: false }
+  if (fetchError) return { label: t('Read failed'), tone: 'warn', spinning: false }
+  if (submitting || sync?.running) {
+    const label = sync?.currentStep
+      ? t('Syncing · {step}', { step: stepDisplayName(sync.currentStep, t) })
+      : t('Syncing…')
+    return { label, tone: 'accent', spinning: true }
+  }
+  const overall = effectiveSyncOverall(sync, nowMs)
+  if (overall === 'ok') {
+    const ago = formatRelativeTime(sync.lastSuccessAt || sync.lastAttemptAt || sync.latestDataAt, locale, t, nowMs)
+    return { label: ago ? t('Synced · {ago}', { ago }) : t('Synced'), tone: 'ok', spinning: false }
+  }
+  if (overall === 'partial') {
+    const ago = formatRelativeTime(sync.lastAttemptAt || sync.latestDataAt, locale, t, nowMs)
+    return { label: ago ? t('Partial issue · {ago}', { ago }) : t('Partial issue'), tone: 'warn', spinning: false }
+  }
+  if (overall === 'failed') {
+    const ago = formatRelativeTime(sync.lastAttemptAt, locale, t, nowMs)
+    return { label: ago ? t('Sync failed · {ago}', { ago }) : t('Sync failed'), tone: 'fail', spinning: false }
+  }
+  if (overall === 'stale') {
+    const ago = formatRelativeTime(sync.lastSuccessAt || sync.lastAttemptAt || sync.latestDataAt, locale, t, nowMs)
+    return { label: ago ? t('Stale · {ago}', { ago }) : t('Stale'), tone: 'warn', spinning: false }
+  }
+  return { label: t('Not synced'), tone: 'idle', spinning: false }
+}
+
+function stageName(id, t) {
+  if (id === 'github') return t('GitHub collection')
+  if (id === 'x') return t('X collection')
+  if (id === 'classify') return t('AI classification')
+  return t('Public publish')
+}
+
+function stageBadge(status, t) {
+  if (status === 'ok') return { cls: 'is-ok', text: t('OK') }
+  if (status === 'running') return { cls: 'is-accent', text: t('Running') }
+  if (status === 'failed') return { cls: 'is-fail', text: t('Failed') }
+  if (status === 'timeout') return { cls: 'is-warn', text: t('Timed out') }
+  if (status === 'skipped') return { cls: 'is-outline', text: t('Skipped') }
+  return { cls: 'is-outline', text: t('Not run') }
+}
+
+function overallBadge(overall, offline, fetchError, t) {
+  if (offline) return { cls: 'is-warn', text: t('Connection lost') }
+  if (fetchError) return { cls: 'is-warn', text: t('Read failed') }
+  if (overall === 'running') return { cls: 'is-accent', text: t('Running') }
+  if (overall === 'ok') return { cls: 'is-ok', text: t('Synced') }
+  if (overall === 'partial') return { cls: 'is-warn', text: t('Partial issue') }
+  if (overall === 'failed') return { cls: 'is-fail', text: t('Sync failed') }
+  if (overall === 'stale') return { cls: 'is-warn', text: t('Stale') }
+  return { cls: 'is-outline', text: t('Not synced') }
+}
+
+function formatStageDetail(st, pendingCount, t) {
+  const raw = st.detail || ''
+  let text = raw
+  const gh = /^(\d+)\s+stars,\s+(\d+)\s+new,\s+(\d+)\s+updated$/i.exec(raw)
+  if (gh) {
+    text = t('{total} stars, {added} new, {updated} updated', { total: gh[1], added: gh[2], updated: gh[3] })
+  } else {
+    const cls = /^(\d+)\s+Batches,\s+(\d+)\s+Items classified,\s+(\d+)\s+still pending$/i.exec(raw)
+    if (cls) {
+      // Use live pendingCount so manual edits immediately reflect in the classification summary.
+      text = t('{batches} batches, {classified} classified, {pending} pending', {
+        batches: cls[1],
+        classified: cls[2],
+        pending: pendingCount,
+      })
+    } else {
+      const pub = /^(\d+)\s+public Items\b/i.exec(raw)
+      if (pub) text = t('{count} public items', { count: pub[1] })
+      else if (raw === 'nothing new') text = t('Nothing new to publish')
+    }
+  }
+  const hasPending = st.id === 'classify' && /\d+\s+(?:still pending|pending|条待分类)/i.test(text)
+  const pendingNote = st.id === 'classify' && pendingCount > 0 && !hasPending ? t('{count} pending classification', { count: pendingCount }) : ''
+  const combined = [text, pendingNote].filter(Boolean).join(' · ')
+  return { text: combined, tip: raw && raw !== combined ? raw : '' }
+}
+
+function formatStageError(raw, t) {
+  if (!raw) return { text: '', tip: '' }
+  if (/showed neither posts nor an empty list/i.test(raw)) {
+    return { text: t('X page timed out; check network or login'), tip: raw }
+  }
+  if (/X is logged out/i.test(raw)) {
+    return { text: t('X is logged out in ego-browser; sign in and retry'), tip: raw }
+  }
+  if (/^site:.*ENOENT/i.test(raw)) {
+    return { text: t('Site build failed: stylesheet file not found'), tip: raw }
+  }
+  if (/has uncommitted changes/i.test(raw)) {
+    return { text: t('Public repo has uncommitted changes; commit or stash first'), tip: raw }
+  }
+  return { text: raw, tip: '' }
+}
+
+/** Parts of the diagnostic popover: used both by syncPopoverHtml() and in-place DOM updates that preserve focus. */
+export function syncPopoverParts(sync, ctx) {
+  const { t, locale, editable, offline, fetchError, submitting, pendingUpdate, nowMs = Date.now() } = ctx
+  const busy = Boolean(submitting || sync?.running)
+  const overall = busy ? 'running' : effectiveSyncOverall(sync, nowMs)
+  const headBadge = overallBadge(overall, offline, fetchError, t)
+
+  const metaLines = []
+  if (sync?.lastAttemptAt) {
+    const abs = formatAbsoluteTime(sync.lastAttemptAt, locale)
+    const rel = formatRelativeTime(sync.lastAttemptAt, locale, t, nowMs)
+    metaLines.push(`<span>${esc(t('Last attempt: {time}', { time: rel ? `${abs} (${rel})` : abs }))}</span>`)
+  }
+  if (sync?.lastSuccessAt) {
+    if (sync.lastSuccessAt !== sync.lastAttemptAt) {
+      const abs = formatAbsoluteTime(sync.lastSuccessAt, locale)
+      const rel = formatRelativeTime(sync.lastSuccessAt, locale, t, nowMs)
+      metaLines.push(`<span>${esc(t('Last full sync: {time}', { time: rel ? `${abs} (${rel})` : abs }))}</span>`)
+    }
+  } else {
+    metaLines.push(`<span>${esc(t('Never completed a full sync'))}</span>`)
+  }
+  if (sync?.schedule) {
+    metaLines.push(
+      `<span>${esc(
+        sync.schedule.installed && sync.schedule.loaded
+          ? t('Daily auto-sync at {time}', { time: sync.schedule.time })
+          : t('Auto-sync schedule not active'),
+      )}</span>`,
+    )
+  }
+
+  const alerts = []
+  if (offline) alerts.push(`<p class="sw-sync-alert">${esc(t('Could not reach the Portal; showing cached data.'))}</p>`)
+  else if (fetchError) alerts.push(`<p class="sw-sync-alert">${esc(t('Showing cached data: {message}', { message: fetchError }))}</p>`)
+  if (sync?.interrupted) alerts.push(`<p class="sw-sync-alert">${esc(t('Previous sync was interrupted before finishing.'))}</p>`)
+  if (sync?.error) alerts.push(`<p class="sw-sync-alert">${esc(sync.error)}</p>`)
+  if (pendingUpdate) {
+    alerts.push(`<div class="sw-sync-pending"><span>${esc(t('New data available; it will apply after you save or cancel.'))}</span></div>`)
+  }
+
+  const pendingCount = sync?.pendingClassification ?? 0
+  const stages = (sync?.stages ?? []).map((st) => {
+    const b = stageBadge(st.status, t)
+    const rel = st.lastOkAt ? formatRelativeTime(st.lastOkAt, locale, t, nowMs) : t('Never')
+    const abs = st.lastOkAt ? formatAbsoluteTime(st.lastOkAt, locale) : ''
+    const compactTime = st.lastOkAt ? formatCompactLocalTime(st.lastOkAt, nowMs) : ''
+    const d = formatStageDetail(st, pendingCount, t)
+    const err = formatStageError(st.error, t)
+    const rawLines = []
+    if (abs) rawLines.push(t('Exact time: {time}', { time: abs }))
+    if (d.tip) rawLines.push(d.tip)
+    if (err.tip) rawLines.push(err.tip)
+    return {
+      id: st.id,
+      name: stageName(st.id, t),
+      badgeCls: b.cls,
+      badgeText: b.text,
+      timeText: compactTime ? `${rel} (${compactTime})` : rel,
+      detailText: d.text,
+      errText: err.text,
+      rawLines: d.tip || err.tip ? rawLines : [],
+    }
+  })
+
+  const rowsHtml = stages
+    .map((r) => {
+      const detailHtml = r.detailText ? `<p class="sw-sync-detail">${esc(r.detailText)}</p>` : ''
+      const errHtml = r.errText ? `<p class="sw-sync-err">${esc(r.errText)}</p>` : ''
+      const moreHtml = r.rawLines.length
+        ? `<details class="sw-sync-raw"><summary>${esc(t('Technical details'))}</summary><div class="sw-sync-raw-body">${r.rawLines.map(esc).join('<br>')}</div></details>`
+        : ''
+      return (
+        `<div class="sw-sync-row" data-stage="${esc(r.id)}">` +
+          `<div class="sw-sync-row-top">` +
+            `<span class="sw-sync-stage">${esc(r.name)}</span>` +
+            `<span class="lt-badge ${r.badgeCls}">${esc(r.badgeText)}</span>` +
+            `<span class="sw-sync-time">${esc(r.timeText)}</span>` +
+          `</div>` +
+          detailHtml +
+          errHtml +
+          moreHtml +
+        `</div>`
+      )
+    })
+    .join('')
+
+  return {
+    busy,
+    showGithub: Boolean(editable && sync?.canSyncGithub),
+    showFull: Boolean(editable && sync?.canSyncFull),
+    badgeHtml: `<span class="lt-badge ${headBadge.cls}">${esc(headBadge.text)}</span>`,
+    metaHtml: metaLines.join(''),
+    alertsHtml: alerts.join(''),
+    rowsHtml,
+    stages,
+  }
+}
+
+/** Diagnostic popover HTML for the Panel topbar sync trigger (uses .lt-badge and .lt-btn only). */
+export function syncPopoverHtml(sync, ctx) {
+  const { t } = ctx
+  const p = syncPopoverParts(sync, ctx)
+  const dis = p.busy ? ' disabled' : ''
+  const syncButtons =
+    (p.showGithub
+      ? `<button class="lt-btn lt-btn-sm sw-sync-action" type="button" data-sync-scope="github"${dis}>${esc(t('Sync GitHub'))}</button>`
+      : '') +
+    (p.showFull
+      ? `<button class="lt-btn lt-btn-sm lt-btn-primary sw-sync-action" type="button" data-sync-scope="full"${dis}>${esc(t('Full sync'))}</button>`
+      : '')
+
+  return (
+    `<div class="sw-sync-head">` +
+      `<div class="sw-sync-head-left">` +
+        `<h3 class="sw-sync-title">${esc(t('Sync status'))}</h3>` +
+        `<span data-sync-slot="badge">${p.badgeHtml}</span>` +
+      `</div>` +
+      `<button class="lt-btn lt-btn-icon" type="button" data-close-sync="1" aria-label="${esc(t('Close sync details'))}">×</button>` +
+    `</div>` +
+    `<div class="sw-sync-meta" data-sync-slot="meta">${p.metaHtml}</div>` +
+    `<div data-sync-slot="alerts">${p.alertsHtml}</div>` +
+    `<div class="sw-sync-list" data-sync-slot="list"${p.rowsHtml ? '' : ' hidden'}>${p.rowsHtml}</div>` +
+    `<div class="sw-sync-foot">` +
+      `<button class="lt-btn lt-btn-sm" type="button" data-refresh-view="1">${esc(t('Refresh view'))}</button>` +
+      `<span class="sw-sync-foot-spacer"></span>` +
+      syncButtons +
+    `</div>`
+  )
+}
+
 function stateHtml(title, body, actions) {
   return `<div class="sw-state" role="status"><h2>${esc(title)}</h2>${body}${actions ?? ''}</div>`
 }
@@ -473,6 +771,7 @@ export function mountSplitPortal(cfg) {
   for (const el of document.querySelectorAll('[data-i18n-aria-label]')) el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel))
 
   const panel = cfg.mode === 'panel'
+  const locale = document.documentElement.lang || (cfg.lang === 'zh' ? 'zh-CN' : 'en')
   const $ = (id) => document.getElementById(id)
 
   let data = null
@@ -481,8 +780,23 @@ export function mountSplitPortal(cfg) {
   let categories = []
   let editable = false
   let editingKey = null
+  let editSessionId = 0
   let currentList = []
   let toastTimer = 0
+  let lastEtag = null
+  let lastCheckedAt = 0
+  let refreshInFlight = false
+  let queuedRefresh = null
+  let refreshSeq = 0
+  let syncAcceptedSeq = 0
+  let mutationSeq = 0
+  let syncSubmitting = false
+  let syncOffline = false
+  let syncFetchError = null
+  let activeStoreHash = null
+  let pendingData = null
+  let pollTimer = 0
+  let tickTimer = 0
 
   const state = {
     source: 'all',
@@ -529,7 +843,11 @@ export function mountSplitPortal(cfg) {
         return post(path, body, true)
       }
     }
-    if (!res.ok || json.ok === false) throw new Error(json.error?.message || `HTTP ${res.status}`)
+    if (!res.ok || json.ok === false) {
+      const err = new Error(json.error?.message || `HTTP ${res.status}`)
+      if (json.error?.code) err.code = json.error.code
+      throw err
+    }
     return json
   }
 
@@ -695,7 +1013,9 @@ export function mountSplitPortal(cfg) {
       currentItem && currentList.some((x) => x.key === state.selectedKey) ? currentItem : currentList[0] || currentItem || null
     if (activeItem) state.selectedKey = activeItem.key
     else state.selectedKey = null
-    if (editingKey && editingKey !== state.selectedKey) editingKey = null
+    if (editingKey && editingKey !== state.selectedKey) {
+      if (finishEditing()) return
+    }
 
     $('result-cnt').textContent = t('{count} items', { count: currentList.length })
     const chips = []
@@ -756,11 +1076,31 @@ ${editable ? `<button type="button" class="lt-btn lt-btn-sm" data-unskip="${esc(
     )}</p><ul class="sw-skipped-rows">${rows}</ul></div>`
   }
 
+  function finishEditing(fallbackRender) {
+    const wasEditing = editingKey !== null
+    editingKey = null
+    editSessionId++
+    if (wasEditing && pendingData) {
+      const next = pendingData
+      pendingData = null
+      applySnapshot(next.data, { preserveUi: true, storeHash: next.storeHash, storePath: next.storePath })
+      toast(t('Updated in background'))
+      return true
+    }
+    fallbackRender?.()
+    return false
+  }
+
   function selectKey(key, scrollIntoView, silentMobile = false) {
     const it = itemByKey.get(key)
     if (!it) return
     state.selectedKey = key
-    if (editingKey && editingKey !== key) editingKey = null
+    if (editingKey && editingKey !== key) {
+      if (finishEditing()) {
+        if (scrollIntoView) document.querySelector(`.sw-row[data-select="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' })
+        return
+      }
+    }
     document.querySelectorAll('.sw-row').forEach((r) => {
       const hit = r.dataset.select === key
       r.classList.toggle('is-selected', hit)
@@ -790,11 +1130,11 @@ ${editable ? `<button type="button" class="lt-btn lt-btn-sm" data-unskip="${esc(
     state.status = null
     state.q = ''
     state.limit = 80
-    editingKey = null
     $('q').value = ''
     $('q-clear').hidden = true
     $('lang-select').value = 'all'
     if (panel && location.hash === '#skipped') location.hash = '#items'
+    if (finishEditing()) return
     renderSidebar()
     renderList()
   }
@@ -812,43 +1152,318 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
     )
   }
 
-  function hydrate(nextData) {
+  function ensureSyncPopoverShell(pop) {
+    if (pop.dataset.shellReady === '1') return
+    pop.dataset.shellReady = '1'
+    const stageShell = ['github', 'x', 'classify', 'publish']
+      .map(
+        (id) =>
+          `<div class="sw-sync-row" data-stage="${id}" hidden>` +
+            `<div class="sw-sync-row-top">` +
+              `<span class="sw-sync-stage" data-part="name">${esc(stageName(id, t))}</span>` +
+              `<span class="lt-badge" data-part="badge"></span>` +
+              `<span class="sw-sync-time" data-part="time"></span>` +
+            `</div>` +
+            `<p class="sw-sync-detail" data-part="detail" hidden></p>` +
+            `<p class="sw-sync-err" data-part="err" hidden></p>` +
+            `<details class="sw-sync-raw" data-part="raw" hidden>` +
+              `<summary>${esc(t('Technical details'))}</summary>` +
+              `<div class="sw-sync-raw-body" data-part="raw-body"></div>` +
+            `</details>` +
+          `</div>`,
+      )
+      .join('')
+    pop.innerHTML =
+      `<div class="sw-sync-head">` +
+        `<div class="sw-sync-head-left">` +
+          `<h3 class="sw-sync-title">${esc(t('Sync status'))}</h3>` +
+          `<span data-sync-slot="badge"></span>` +
+        `</div>` +
+        `<button class="lt-btn lt-btn-icon" type="button" data-close-sync="1" aria-label="${esc(t('Close sync details'))}">×</button>` +
+      `</div>` +
+      `<div class="sw-sync-meta" data-sync-slot="meta"></div>` +
+      `<div data-sync-slot="alerts"></div>` +
+      `<div class="sw-sync-list" data-sync-slot="list" hidden>${stageShell}</div>` +
+      `<div class="sw-sync-foot">` +
+        `<button class="lt-btn lt-btn-sm" type="button" data-refresh-view="1">${esc(t('Refresh view'))}</button>` +
+        `<span class="sw-sync-foot-spacer"></span>` +
+        `<button class="lt-btn lt-btn-sm sw-sync-action" type="button" data-sync-scope="github" hidden>${esc(t('Sync GitHub'))}</button>` +
+        `<button class="lt-btn lt-btn-sm lt-btn-primary sw-sync-action" type="button" data-sync-scope="full" hidden>${esc(t('Full sync'))}</button>` +
+      `</div>`
+  }
+
+  function renderSyncUi() {
+    if (!panel) return
+    const wrap = $('sync-wrap')
+    if (!wrap) return
+    if (!data?.sync) {
+      wrap.hidden = true
+      return
+    }
+    wrap.hidden = false
+    const ctx = {
+      t,
+      locale,
+      editable,
+      offline: syncOffline,
+      fetchError: syncFetchError,
+      submitting: syncSubmitting,
+      pendingUpdate: Boolean(pendingData),
+    }
+    const summary = syncButtonSummary(data.sync, ctx)
+    const dot = $('sync-dot')
+    const spin = $('sync-spin')
+    const label = $('sync-label')
+    if (dot) {
+      dot.hidden = summary.spinning
+      dot.className = `sw-sync-dot${summary.tone !== 'idle' ? ` is-${summary.tone}` : ''}`
+    }
+    if (spin) spin.hidden = !summary.spinning
+    if (label && label.textContent !== summary.label) label.textContent = summary.label
+    const pop = $('sync-popover')
+    if (pop) {
+      // Keep interactive buttons and per-stage <details> persistent so ticks & polls never close details or drop focus.
+      ensureSyncPopoverShell(pop)
+      const p = syncPopoverParts(data.sync, ctx)
+      const setSlot = (name, html) => {
+        const el = pop.querySelector(`[data-sync-slot="${name}"]`)
+        if (el && el.innerHTML !== html) el.innerHTML = html
+      }
+      setSlot('badge', p.badgeHtml)
+      setSlot('meta', p.metaHtml)
+      setSlot('alerts', p.alertsHtml)
+      const listSlot = pop.querySelector('[data-sync-slot="list"]')
+      if (listSlot) {
+        const byId = new Map(p.stages.map((s) => [s.id, s]))
+        listSlot.hidden = p.stages.length === 0
+        for (const row of listSlot.querySelectorAll('.sw-sync-row[data-stage]')) {
+          const st = byId.get(row.dataset.stage)
+          row.hidden = !st
+          if (!st) continue
+          const badgeEl = row.querySelector('[data-part="badge"]')
+          if (badgeEl) {
+            const cls = `lt-badge ${st.badgeCls}`
+            if (badgeEl.className !== cls) badgeEl.className = cls
+            if (badgeEl.textContent !== st.badgeText) badgeEl.textContent = st.badgeText
+          }
+          const timeEl = row.querySelector('[data-part="time"]')
+          if (timeEl && timeEl.textContent !== st.timeText) timeEl.textContent = st.timeText
+          const detEl = row.querySelector('[data-part="detail"]')
+          if (detEl) {
+            detEl.hidden = !st.detailText
+            if (detEl.textContent !== st.detailText) detEl.textContent = st.detailText
+          }
+          const errEl = row.querySelector('[data-part="err"]')
+          if (errEl) {
+            errEl.hidden = !st.errText
+            if (errEl.textContent !== st.errText) errEl.textContent = st.errText
+          }
+          const rawEl = row.querySelector('[data-part="raw"]')
+          const rawBodyEl = row.querySelector('[data-part="raw-body"]')
+          if (rawEl && rawBodyEl) {
+            const hasRaw = st.rawLines.length > 0
+            rawEl.hidden = !hasRaw
+            if (!hasRaw) rawEl.open = false
+            const nextRawHtml = st.rawLines.map(esc).join('<br>')
+            if (rawBodyEl.innerHTML !== nextRawHtml) rawBodyEl.innerHTML = nextRawHtml
+          }
+        }
+      }
+      const ghBtn = pop.querySelector('[data-sync-scope="github"]')
+      if (ghBtn) {
+        ghBtn.hidden = !p.showGithub
+        ghBtn.disabled = p.busy
+      }
+      const fullBtn = pop.querySelector('[data-sync-scope="full"]')
+      if (fullBtn) {
+        fullBtn.hidden = !p.showFull
+        fullBtn.disabled = p.busy
+      }
+    }
+  }
+
+  function clearSyncTimers() {
+    if (pollTimer) {
+      clearTimeout(pollTimer)
+      pollTimer = 0
+    }
+    if (tickTimer) {
+      clearInterval(tickTimer)
+      tickTimer = 0
+    }
+  }
+
+  function scheduleSyncTimers() {
+    clearSyncTimers()
+    if (!panel || !data || document.visibilityState === 'hidden') return
+    const fast = Boolean(data.sync?.running || syncSubmitting)
+    pollTimer = setTimeout(() => {
+      pollTimer = 0
+      void refreshState({ manual: false, force: false })
+    }, fast ? 2500 : 60_000)
+    tickTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') renderSyncUi()
+    }, 30_000)
+  }
+
+  function applySnapshot(nextData, { preserveUi = false, storeHash = activeStoreHash, storePath = cfg.storePath } = {}) {
+    if (activeStoreHash !== (storeHash ?? null)) editSessionId++
+    activeStoreHash = storeHash ?? null
+    if (storePath !== undefined) cfg.storePath = storePath
+    const empty = !(nextData.items || []).length && !(nextData.skipped || []).length
+    if (empty) {
+      data = nextData
+      pendingData = null
+      items = []
+      itemByKey = new Map()
+      categories = data.categories?.length ? data.categories : []
+      currentList = []
+      state.selectedKey = null
+      syncTopCounts()
+      renderSkipped()
+      renderSyncUi()
+      emptyStore()
+      scheduleSyncTimers()
+      return
+    }
+    hydrate(nextData, { preserveUi })
+  }
+
+  function hydrate(nextData, { preserveUi = false } = {}) {
+    const prevScroll = preserveUi ? ($('list-body')?.scrollTop ?? 0) : 0
+    const prevSelected = preserveUi ? state.selectedKey : null
     data = nextData
+    pendingData = null
     items = sortItems((data.items || []).map(normalizeItem), 'recent')
     itemByKey = new Map(items.map((it) => [it.key, it]))
     categories = data.categories?.length ? data.categories : [...new Set(items.map((i) => i.category).filter(Boolean))]
-    state.selectedKey = items[0]?.key || null
+    state.selectedKey = prevSelected && itemByKey.has(prevSelected) ? prevSelected : (items[0]?.key || null)
     syncTopCounts()
     renderSkipped()
     showWorkspace()
     renderSidebar()
     renderList()
+    if (preserveUi && $('list-body')) $('list-body').scrollTop = prevScroll
+    renderSyncUi()
+    scheduleSyncTimers()
   }
 
-  async function load() {
-    if (!panel) {
-      const siteData = cfg.data || { categories: [], items: [] }
-      if (!siteData.items.length) return emptyStore()
-      return hydrate(siteData)
-    }
-    showState(stateHtml(t('Loading…'), `<p>${esc(t('Reading the store.'))}</p>`))
-    let st
-    try {
-      const res = await fetch(`${cfg.base}/api/state`, { headers: { accept: 'application/json' } })
-      st = await res.json()
-      if (!res.ok && !st.status) throw new Error(st.error?.message || `HTTP ${res.status}`)
-    } catch (e) {
-      showState(
-        stateHtml(
-          t('Could not load Stars'),
-          `<p>${esc(String(e.message || e))}</p><p>${esc(t('Check that the Portal is running, then retry.'))}</p>`,
-          `<button type="button" class="lt-btn lt-btn-primary" data-retry="1">${esc(t('Retry'))}</button>`,
-        ),
-      )
+  async function refreshState({ manual = false, force = false } = {}) {
+    if (!panel) return
+    if (refreshInFlight) {
+      queuedRefresh = queuedRefresh
+        ? { manual: queuedRefresh.manual || manual, force: queuedRefresh.force || force }
+        : { manual, force }
       return
     }
-    cfg.storePath = st.storePath
-    editable = !st.readOnly
+    refreshInFlight = true
+    const seq = ++refreshSeq
+    const refreshBtn = $('refresh-btn')
+    if (manual && refreshBtn) {
+      refreshBtn.disabled = true
+      refreshBtn.classList.add('is-spinning')
+      refreshBtn.setAttribute('aria-busy', 'true')
+    }
+    try {
+      const headers = { accept: 'application/json' }
+      if (!force && lastEtag && !syncFetchError) headers['if-none-match'] = lastEtag
+      const res = await fetch(`${cfg.base}/api/state`, { headers })
+      lastCheckedAt = Date.now()
+      if (res.status === 304) {
+        syncOffline = false
+        renderSyncUi()
+        if (manual) toast(t('View is already up to date'))
+        return
+      }
+      const etag = res.headers.get('etag')
+      const st = await res.json()
+      if (!res.ok && !st.status) throw new Error(st.error?.message || `HTTP ${res.status}`)
+      // Ignore any GET that started before a local write (override/unskip) finished so old data cannot overwrite it.
+      if (seq < mutationSeq) return
+      syncOffline = false
+      editable = !st.readOnly
+      if (st.status !== 'ok') {
+        lastEtag = null
+        syncFetchError = st.error?.message || st.status
+        if (!data) {
+          cfg.storePath = st.storePath
+          activeStoreHash = null
+          applyStateError(st)
+        } else {
+          renderSyncUi()
+          if (manual) toast(t('Could not refresh: {message}', { message: syncFetchError }), true)
+        }
+        return
+      }
+      lastEtag = etag || null
+      syncFetchError = null
+      const hadData = Boolean(data)
+      const prevCount = items.length
+      const nextCount = (st.data.items || []).length
+      const wasRunning = Boolean(data?.sync?.running || syncSubmitting)
+      const nowRunning = Boolean(st.data.sync?.running)
+      const canFinishSubmit = seq >= syncAcceptedSeq
+      if (!nowRunning && canFinishSubmit) {
+        syncSubmitting = false
+        syncAcceptedSeq = 0
+      }
+      if (editingKey && hadData) {
+        // Keep the user's open edit form and displayed store binding intact until they save or cancel.
+        const sameStore = !activeStoreHash || !st.storeHash || st.storeHash === activeStoreHash
+        if (sameStore) data.sync = st.data.sync
+        pendingData = { data: st.data, storeHash: st.storeHash ?? null, storePath: st.storePath }
+        renderSyncUi()
+        scheduleSyncTimers()
+      } else {
+        applySnapshot(st.data, { preserveUi: hadData, storeHash: st.storeHash ?? null, storePath: st.storePath })
+      }
+      const delta = nextCount - prevCount
+      if (canFinishSubmit && wasRunning && !nowRunning) {
+        const overall = effectiveSyncOverall(st.data.sync)
+        if (overall === 'failed' || overall === 'partial') {
+          toast(t('Sync finished with issues; click top status for details'), true)
+        } else if (delta > 0) {
+          toast(t('View refreshed (+{count} new)', { count: delta }))
+        } else {
+          toast(t('Sync completed'))
+        }
+      } else if (manual) {
+        toast(delta > 0 ? t('View refreshed (+{count} new)', { count: delta }) : t('View refreshed'))
+      } else if (hadData && delta > 0) {
+        toast(t('Updated in background (+{count} new)', { count: delta }))
+      }
+    } catch (e) {
+      if (data) {
+        syncOffline = true
+        renderSyncUi()
+        if (manual) toast(t('Could not refresh: {message}', { message: String(e.message || e) }), true)
+      } else {
+        showState(
+          stateHtml(
+            t('Could not load Stars'),
+            `<p>${esc(String(e.message || e))}</p><p>${esc(t('Check that the Portal is running, then retry.'))}</p>`,
+            `<button type="button" class="lt-btn lt-btn-primary" data-retry="1">${esc(t('Retry'))}</button>`,
+          ),
+        )
+      }
+    } finally {
+      refreshInFlight = false
+      if (manual && refreshBtn) {
+        refreshBtn.disabled = false
+        refreshBtn.classList.remove('is-spinning')
+        refreshBtn.removeAttribute('aria-busy')
+      }
+      if (queuedRefresh) {
+        const next = queuedRefresh
+        queuedRefresh = null
+        void refreshState(next)
+      } else {
+        scheduleSyncTimers()
+      }
+    }
+  }
+
+  function applyStateError(st) {
     if (st.status === 'unconfigured') {
       showState(
         stateHtml(
@@ -859,18 +1474,59 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
       )
       return
     }
-    if (st.status === 'error') {
-      showState(
-        stateHtml(
-          t('Could not read the store'),
-          `<p>${esc(st.error?.message ?? '')}</p>${st.next ? `<p>${esc(t('Next step:'))} <code>${esc(st.next)}</code></p>` : ''}`,
-          `<button type="button" class="lt-btn lt-btn-primary" data-retry="1">${esc(t('Retry'))}</button>`,
-        ),
-      )
-      return
+    showState(
+      stateHtml(
+        t('Could not read the store'),
+        `<p>${esc(st.error?.message ?? '')}</p>${st.next ? `<p>${esc(t('Next step:'))} <code>${esc(st.next)}</code></p>` : ''}`,
+        `<button type="button" class="lt-btn lt-btn-primary" data-retry="1">${esc(t('Retry'))}</button>`,
+      ),
+    )
+  }
+
+  async function triggerSync(scope) {
+    if (!panel || !editable || syncSubmitting || data?.sync?.running) return
+    if (scope === 'github' && !data?.sync?.canSyncGithub) return
+    if (scope === 'full' && !data?.sync?.canSyncFull) return
+    const targetHash = data?.sync?.targetHash
+    if (!targetHash) return
+    syncSubmitting = true
+    // Prevent any GET that was already in flight before POST /api/sync from clearing syncSubmitting prematurely.
+    syncAcceptedSeq = Number.MAX_SAFE_INTEGER
+    renderSyncUi()
+    try {
+      await post('/api/sync', { scope, targetHash })
+      syncAcceptedSeq = refreshSeq + 1
+      toast(scope === 'github' ? t('Started GitHub sync…') : t('Started full sync…'))
+      void refreshState({ manual: false, force: true })
+    } catch (err) {
+      if (err.code === 'sync-running') {
+        syncAcceptedSeq = refreshSeq + 1
+        toast(t('A sync is already running'))
+        void refreshState({ manual: false, force: true })
+      } else if (err.code === 'target-changed') {
+        syncSubmitting = false
+        syncAcceptedSeq = 0
+        renderSyncUi()
+        toast(t('Sync target changed; view refreshed. Click again to confirm.'), true)
+        void refreshState({ manual: false, force: true })
+      } else {
+        syncSubmitting = false
+        syncAcceptedSeq = 0
+        renderSyncUi()
+        toast(t('Could not start sync: {message}', { message: err.message }), true)
+      }
     }
-    if (!st.data.items.length && !(st.data.skipped ?? []).length) return emptyStore()
-    hydrate(st.data)
+  }
+
+  async function load() {
+    if (!panel) {
+      const siteData = cfg.data || { categories: [], items: [] }
+      if (!siteData.items.length) return emptyStore()
+      return hydrate(siteData)
+    }
+    showState(stateHtml(t('Loading…'), `<p>${esc(t('Reading the store.'))}</p>`))
+    lastEtag = null
+    await refreshState({ manual: false, force: true })
   }
 
   function hideContextMenu() {
@@ -917,6 +1573,21 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
     const retry = e.target.closest('[data-retry]')
     if (retry) {
       load()
+      return
+    }
+    const refreshView = e.target.closest('[data-refresh-view]')
+    if (refreshView) {
+      void refreshState({ manual: true, force: true })
+      return
+    }
+    const syncScope = e.target.closest('[data-sync-scope]')
+    if (syncScope) {
+      void triggerSync(syncScope.dataset.syncScope)
+      return
+    }
+    if (e.target.closest('[data-close-sync]')) {
+      const pop = $('sync-popover')
+      if (pop && typeof pop.hidePopover === 'function') pop.hidePopover()
       return
     }
     const src = e.target.closest('[data-src]')
@@ -1008,6 +1679,7 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
     const editBtn = e.target.closest('[data-edit]')
     if (editBtn && editable && data) {
       editingKey = editBtn.dataset.edit
+      editSessionId++
       const it = itemByKey.get(editingKey)
       if (it) {
         renderInspector(it)
@@ -1019,22 +1691,34 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
     const cancelBtn = e.target.closest('[data-cancel]')
     if (cancelBtn && data) {
       const key = cancelBtn.dataset.cancel
-      editingKey = null
-      renderInspector(itemByKey.get(key))
+      finishEditing(() => renderInspector(itemByKey.get(key)))
       return
     }
     const unskipBtn = e.target.closest('[data-unskip]')
     if (unskipBtn && editable && data) {
       const id = unskipBtn.dataset.unskip
+      const submitStoreHash = activeStoreHash
+      if (!submitStoreHash) return
       unskipBtn.disabled = true
       try {
-        await post('/api/unskip', { id })
-        data.skipped = (data.skipped || []).filter((s) => s.id !== id)
-        renderSkipped()
+        await post('/api/unskip', { id, storeHash: submitStoreHash })
+        mutationSeq = refreshSeq + 1
+        lastEtag = null
+        if (activeStoreHash === submitStoreHash) {
+          pendingData = null
+          data.skipped = (data.skipped || []).filter((s) => s.id !== id)
+          renderSkipped()
+        }
         toast(t('{id} is no longer skipped. The next X collection stores it as pending.', { id }))
+        void refreshState({ manual: false, force: true })
       } catch (err) {
-        unskipBtn.disabled = false
-        toast(t('Could not unskip: {message}', { message: err.message }), true)
+        if (unskipBtn.isConnected) unskipBtn.disabled = false
+        if (err.code === 'store-changed') {
+          toast(t('Store changed; view refreshed. Try again if needed.'), true)
+          void refreshState({ manual: false, force: true })
+        } else {
+          toast(t('Could not unskip: {message}', { message: err.message }), true)
+        }
       }
       return
     }
@@ -1069,6 +1753,7 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
     }
     if (e.target.closest('[data-close-mobile]')) {
       $('mobile-modal').hidden = true
+      if (editingKey) finishEditing(() => renderInspector(itemByKey.get(state.selectedKey)))
       return
     }
   })
@@ -1091,29 +1776,45 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
     const values = Object.fromEntries(new FormData(form))
     const change = formChange(item, values)
     if (!Object.keys(change).length) {
-      editingKey = null
-      renderInspector(item)
+      finishEditing(() => renderInspector(item))
       return
     }
+    const submitStoreHash = activeStoreHash
+    const submitSession = editSessionId
+    if (!submitStoreHash) return
     for (const b of form.querySelectorAll('button')) b.disabled = true
     try {
-      const r = await post('/api/override', { id: item.key, ...change })
-      const c = r.classification
-      Object.assign(item, {
-        category: c.category,
-        tags: c.tags,
-        summary: c.summary,
-        visibility: c.visibility,
-        needsReview: c.needsReview,
-        locked: c.locked,
-      })
-      editingKey = null
-      renderSidebar()
-      renderList()
+      const r = await post('/api/override', { id: item.key, storeHash: submitStoreHash, ...change })
+      mutationSeq = refreshSeq + 1
+      lastEtag = null
+      const sameSession = activeStoreHash === submitStoreHash && editSessionId === submitSession
+      if (sameSession) {
+        const c = r.classification
+        Object.assign(item, {
+          category: c.category,
+          tags: c.tags,
+          summary: c.summary,
+          visibility: c.visibility,
+          needsReview: c.needsReview,
+          locked: c.locked,
+        })
+        editingKey = null
+        editSessionId++
+        pendingData = null
+        renderSidebar()
+        renderList()
+      }
       toast(t('Saved and Locked: {name}', { name: item.title }))
+      void refreshState({ manual: false, force: true })
     } catch (err) {
-      for (const b of form.querySelectorAll('button')) b.disabled = false
-      toast(t('Could not save: {message}', { message: err.message }), true)
+      if (form.isConnected) {
+        for (const b of form.querySelectorAll('button')) b.disabled = false
+      }
+      if (err.code === 'store-changed') {
+        toast(t('Store changed; draft kept and not saved. Cancel to load the new store.'), true)
+      } else {
+        toast(t('Could not save: {message}', { message: err.message }), true)
+      }
     }
   })
 
@@ -1154,7 +1855,38 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
     if (data) renderList()
   }
   $('mobile-modal').onclick = (e) => {
-    if (e.target === $('mobile-modal')) $('mobile-modal').hidden = true
+    if (e.target === $('mobile-modal')) {
+      $('mobile-modal').hidden = true
+      if (editingKey) finishEditing(() => renderInspector(itemByKey.get(state.selectedKey)))
+    }
+  }
+  if ($('refresh-btn')) {
+    $('refresh-btn').onclick = () => {
+      void refreshState({ manual: true, force: true })
+    }
+  }
+  if ($('sync-popover')) {
+    $('sync-popover').addEventListener('toggle', (e) => {
+      const open = e.newState === 'open'
+      $('sync-btn')?.setAttribute('aria-expanded', String(open))
+      if (open) {
+        renderSyncUi()
+        if (Date.now() - lastCheckedAt >= 3000) void refreshState({ manual: false, force: false })
+      }
+    })
+  }
+  if (panel) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        clearSyncTimers()
+      } else if (data) {
+        scheduleSyncTimers()
+        if (Date.now() - lastCheckedAt >= 5000) void refreshState({ manual: false, force: false })
+      }
+    })
+    window.addEventListener('focus', () => {
+      if (data && Date.now() - lastCheckedAt >= 5000) void refreshState({ manual: false, force: false })
+    })
   }
   $('list-body').addEventListener('scroll', hideContextMenu, { passive: true })
   window.addEventListener('resize', hideContextMenu)
@@ -1198,15 +1930,24 @@ pnpm starsieve classify --store ${esc(cfg.storePath ?? '<store>')}</code></pre>`
       return
     }
     if (e.key === 'Escape') {
-      if (!$('mobile-modal').hidden) $('mobile-modal').hidden = true
-      else if (editingKey) {
+      if ($('sync-popover')?.matches?.(':popover-open')) return
+      if (!$('mobile-modal').hidden) {
+        $('mobile-modal').hidden = true
+        if (editingKey) finishEditing(() => renderInspector(itemByKey.get(state.selectedKey)))
+      } else if (editingKey) {
         const key = editingKey
-        editingKey = null
-        renderInspector(itemByKey.get(key))
+        finishEditing(() => renderInspector(itemByKey.get(key)))
       } else if (inInput) document.activeElement.blur()
       return
     }
-    if (inInput || state.view !== 'items' || !currentList.length) return
+    const active = document.activeElement
+    const onInteractive = Boolean(
+      active &&
+        active !== document.body &&
+        active.closest?.('button, a, summary, [role="button"], [role="menuitem"], [role="dialog"], [popover]'),
+    )
+    const syncPopOpen = Boolean($('sync-popover')?.matches?.(':popover-open'))
+    if (inInput || onInteractive || syncPopOpen || state.view !== 'items' || !currentList.length) return
     const maxVisible = Math.min(currentList.length, state.limit)
     const idx = currentList.findIndex((x) => x.key === state.selectedKey)
     if (e.key === 'j' || e.key === 'ArrowDown') {

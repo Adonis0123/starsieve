@@ -9,6 +9,7 @@ import { LoggedOutError } from '../collect/x.ts'
 import { overrideItem } from '../core/override.ts'
 import { star, withDir } from '../testing/fixtures.ts'
 import { fakeGh, gitIn, makeRepos, type Repos } from '../testing/repos.ts'
+import { buildSyncStatus } from '../panel/view.ts'
 import { loadHeartbeat } from './heartbeat.ts'
 import { acquireLock, LockedError } from './lock.ts'
 import { blobHash, rollbackWrites, squashUnpushed } from './public-repo.ts'
@@ -82,6 +83,9 @@ describe('run', () => {
       assert.equal(hb.result, 'success')
       assert.equal(hb.lastSuccessAt, NOW.toISOString())
       assert.equal(hb.lastAttemptAt, NOW.toISOString())
+      assert.equal(hb.currentStep, undefined)
+      assert.equal(hb.stepSuccessAt?.['collect-github'], NOW.toISOString())
+      assert.equal(hb.stepSuccessAt?.['collect-x'], NOW.toISOString())
       assert.ok(hb.steps.some((s) => s.name === 'classify' && s.status === 'ok'))
       assert.match(await gitIn(repos.store, 'log', '-1', '--format=%s'), /heartbeat/)
 
@@ -174,15 +178,34 @@ describe('run', () => {
     })
   })
 
-  it('a merge that takes too long is a timeout, not a failure', async () => {
+  it('a merge that takes too long is a timeout, not a failure, and does not advance publish-complete', async () => {
     await withDir(async (dir) => {
       const repos = await makeRepos(dir, STARS)
-      const { options } = setup(repos, { push: true, mergeTimeoutMs: 1 })
-      options.deps!.gh = fakeGh([], { prState: 'OPEN', prHead: remoteHead(repos) }).exec
+      // Run 1: full publish and merge succeeds at T1 (on local day 2026-11-20).
+      const firstDate = new Date('2026-11-20T08:17:00')
+      const s1 = setup(repos, { push: true }, { now: () => firstDate })
+      s1.options.deps!.gh = fakeGh([], { prState: 'MERGED', prHead: remoteHead(repos, 'starsieve/20261120') }).exec
+      const r1 = await run(s1.options)
+      assert.equal(r1.ok, true, JSON.stringify(r1.steps, null, 2))
+      const hb1 = (await loadHeartbeat(repos.store))!
+      const t1 = hb1.stepSuccessAt?.['publish-complete']
+      assert.equal(t1, firstDate.toISOString())
+
+      // Run 2: new change opens PR on 2026-11-21, wait-merge times out at T2.
+      await overrideItem(repos.store, 'github:acme/alpha', { summary: 'updated for timeout run' })
+      const secondDate = new Date('2026-11-21T08:17:00')
+      const { options } = setup(repos, { push: true, mergeTimeoutMs: 1 }, { now: () => secondDate })
+      options.deps!.gh = fakeGh([], { prState: 'OPEN', prHead: remoteHead(repos, DAY_BRANCH) }).exec
       const r = await run(options)
       assert.equal(status(r)['wait-merge'], 'timeout')
       assert.equal(r.ok, true)
       assert.equal(r.public.merged, false)
+      const hb2 = (await loadHeartbeat(repos.store))!
+      assert.equal(hb2.stepSuccessAt?.['publish-complete'], t1)
+      const syncView = buildSyncStatus({ heartbeat: hb2, pendingClassification: 0, context: { running: false, now: secondDate } })
+      assert.equal(syncView.overall, 'partial')
+      assert.equal(syncView.stages[3]!.status, 'timeout')
+      assert.equal(syncView.stages[3]!.lastOkAt, t1)
     })
   })
 

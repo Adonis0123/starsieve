@@ -62,6 +62,21 @@ export function renderPage(o: PageOptions): string {
     : '<link rel="stylesheet" href="/_shared/local-tools.css">'
   // In a same-origin iframe the Portal's nav script is out of reach, so the Panel loads the tooltip script itself.
   const tips = site ? '' : `<script${nonce} src="/_shared/local-tools.js"></script>`
+  const panelSync = panel
+    ? `<div class="sw-sync-wrap" id="sync-wrap" hidden>
+      <button class="lt-btn lt-btn-sm sw-sync-btn" id="sync-btn" type="button" popovertarget="sync-popover" aria-expanded="false" data-tip="${esc(t('View sync status and trigger updates'))}" data-i18n-tip="View sync status and trigger updates">
+        <span class="sw-sync-dot" id="sync-dot" aria-hidden="true"></span>
+        <svg class="sw-spin" id="sync-spin" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" hidden><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+        <span class="sw-sync-label" id="sync-label"></span>
+      </button>
+      <button class="lt-btn lt-btn-icon sw-refresh-btn" id="refresh-btn" type="button" data-tip="${esc(t('Reload local store data'))}" data-i18n-tip="Reload local store data" aria-label="${esc(t('Refresh view'))}" data-i18n-aria-label="Refresh view">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      </button>
+    </div>`
+    : ''
+  const panelSyncPopover = panel
+    ? `<div class="sw-sync-popover" id="sync-popover" popover="auto" role="dialog" aria-label="${esc(t('Sync status'))}" data-i18n-aria-label="Sync status"></div>`
+    : ''
   const htmlLang = o.lang === 'zh' ? 'zh-CN' : 'en'
   const panelViews = panel
     ? `<nav class="lt-segmented" id="view-tabs" role="tablist" aria-label="${esc(t('Views'))}" data-i18n-aria-label="Views" hidden>
@@ -103,6 +118,7 @@ ${styles}
         <span class="sw-kbd">/</span>
       </span>
     </div>
+    ${panelSync}
   </div>
 </header>
 
@@ -162,6 +178,7 @@ ${panel ? '<section class="sw-panel-shell" id="view-skipped" hidden></section>' 
 <div class="sw-backdrop" id="mobile-modal" hidden>
   <div class="sw-sheet" id="mobile-sheet"></div>
 </div>
+${panelSyncPopover}
 <div class="lt-menu sw-ctx-menu" id="ctx-menu" role="menu" hidden></div>
 <div class="lt-open-toast" id="toast" role="status" aria-live="polite" hidden></div>
 

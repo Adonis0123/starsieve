@@ -17,8 +17,8 @@ import { buildProjection, check, contentHash, holdSources, publish, type Publish
 import { buildSite, DEFAULT_CSS } from '../site/build.ts'
 import { type Exec, exec as realExec, tail } from './exec.ts'
 import { commitPaths, currentBranch, git, githubSlug, originUrls, revParse, topLevel } from './git.ts'
-import { type Heartbeat, loadHeartbeat, saveHeartbeat, type StepResult, type StepStatus } from './heartbeat.ts'
-import { acquireLock } from './lock.ts'
+import { type Heartbeat, isValidIso, loadHeartbeat, saveHeartbeat, seedStepSuccessAt, type StepResult, type StepStatus } from './heartbeat.ts'
+import { acquireLock, clearLockMeta, writeLockMeta } from './lock.ts'
 import { defaultLogDir, localDay, openRunLog } from './log.ts'
 import {
   assertClean,
@@ -223,27 +223,52 @@ export async function run(options: RunOptions): Promise<RunReport> {
     return report
   }
 
-  const release = await acquireLock(join(logDir, 'run.lock'))
+  const lockPath = join(logDir, 'run.lock')
+  const release = await acquireLock(lockPath)
   let failed = false
   let aborted: string | null = null
   const t0 = Date.now()
   let previousHb: Heartbeat | undefined
+  let stepSuccessAt: Record<string, string> = {}
+  const startedAttemptAt = deps.now().toISOString()
   // Until the check step has passed (the store's repository is separate from the public one, the store's JSON is
   // valid), nothing is committed or pushed from it.
   let storeWrites: StoreWrites = 'none'
+  const writeRunningHeartbeat = async (currentStep?: string) => {
+    if (storeWrites === 'none') return
+    await saveHeartbeat(store, {
+      lastAttemptAt: startedAttemptAt,
+      lastSuccessAt: previousHb?.lastSuccessAt ?? null,
+      result: 'running',
+      nothingNew: false,
+      steps: [...report.steps],
+      currentStep,
+      stepSuccessAt: { ...stepSuccessAt },
+    }).catch(() => {})
+  }
   try {
+    await writeLockMeta(lockPath, { pid: process.pid, scope: 'full', store, startedAt: startedAttemptAt }).catch(() => undefined)
     await requireStore(store)
     const repos = await checkSeparateRepos(store, pub, options.slug)
     // Only the Heartbeat, locally, until the whole check step has passed: a store that fails it is never committed.
     storeWrites = repos.writes === 'none' ? 'none' : 'local'
     if (storeWrites !== 'none') {
-      previousHb = await loadHeartbeat(store)
+      const rawPrev = await loadHeartbeat(store).catch(() => undefined)
+      previousHb =
+        rawPrev && typeof rawPrev === 'object' && !Array.isArray(rawPrev)
+          ? {
+              ...rawPrev,
+              lastSuccessAt: isValidIso(rawPrev.lastSuccessAt) ? rawPrev.lastSuccessAt : null,
+            }
+          : undefined
+      stepSuccessAt = seedStepSuccessAt(previousHb)
       await saveHeartbeat(store, {
-        lastAttemptAt: deps.now().toISOString(),
+        lastAttemptAt: startedAttemptAt,
         lastSuccessAt: previousHb?.lastSuccessAt ?? null,
         result: 'running',
         nothingNew: false,
         steps: [],
+        stepSuccessAt: { ...stepSuccessAt },
       })
     }
 
@@ -259,11 +284,14 @@ export async function run(options: RunOptions): Promise<RunReport> {
       }
       const started = Date.now()
       log.line(`${name}: start`)
+      await writeRunningHeartbeat(name)
       try {
         const r = await fn()
         const { status, detail } = typeof r === 'string' ? { status: 'ok' as const, detail: r } : r
         report.steps.push({ name, status, ms: Date.now() - started, detail })
+        if (status === 'ok') stepSuccessAt[name] = deps.now().toISOString()
         log.line(`${name}: ${status}: ${detail}`)
+        await writeRunningHeartbeat()
         return true
       } catch (e) {
         const error = (e as Error).message
@@ -271,6 +299,7 @@ export async function run(options: RunOptions): Promise<RunReport> {
         if (fatal) aborted = name
         report.steps.push({ name, status: 'failed', ms: Date.now() - started, error })
         log.line(`${name}: FAILED: ${error}`)
+        await writeRunningHeartbeat()
         return false
       }
     }
@@ -493,6 +522,14 @@ export async function run(options: RunOptions): Promise<RunReport> {
       return r.dryRun ? { status: 'dry-run', detail: `plan only: ${what}` } : what
     })
 
+    // Record publish-stage completion timestamp only when publish ran and no publish step failed or timed out.
+    const publishGroup = new Set(['publish', 'site', 'private', 'public', 'pr', 'wait-merge', 'lists-sync'])
+    const publishIncomplete = report.steps.some((s) => publishGroup.has(s.name) && (s.status === 'failed' || s.status === 'timeout'))
+    const publishRanOk = report.steps.some((s) => s.name === 'publish' && s.status === 'ok')
+    if (!publishIncomplete && publishRanOk) {
+      stepSuccessAt['publish-complete'] = deps.now().toISOString()
+    }
+
     report.nothingNew =
       !failed &&
       (report.collected.github ?? 0) + (report.collected.x ?? 0) === 0 &&
@@ -507,8 +544,9 @@ export async function run(options: RunOptions): Promise<RunReport> {
     report.steps.push({ name: 'run', status: 'failed', ms: Date.now() - t0, error: (e as Error).message })
   } finally {
     try {
-      await finishHeartbeat(store, report, failed, previousHb, push, storeWrites, deps.now, date, log.line)
+      await finishHeartbeat(store, report, failed, previousHb, stepSuccessAt, push, storeWrites, deps.now, date, log.line)
     } finally {
+      await clearLockMeta(lockPath, process.pid).catch(() => undefined)
       await release()
     }
   }
@@ -526,6 +564,7 @@ async function finishHeartbeat(
   report: RunReport,
   failedSoFar: boolean,
   previous: Heartbeat | undefined,
+  stepSuccessAt: Record<string, string>,
   push: boolean,
   writes: StoreWrites,
   now: () => Date,
@@ -541,6 +580,7 @@ async function finishHeartbeat(
       result: ok ? 'success' : 'failed',
       nothingNew: ok && report.nothingNew,
       steps: report.steps,
+      stepSuccessAt,
     })
   const started = Date.now()
   if (writes !== 'commit') {

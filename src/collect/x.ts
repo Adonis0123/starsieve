@@ -44,8 +44,22 @@ export interface Row {
 
 const STATUS_PATH = /^\/([^/]+)\/status\/(\d+)$/
 const MEDIA_PATH = /^\/[^/]+\/status\/\d+\/(?:photo|video)\/\d+$/
+const TWITTER_EPOCH_MS = 1288834974657n
+const MAX_SNOWFLAKE_MS = 4102444800000 // 2100-01-01T00:00:00.000Z
 
-/** The post link is the one around `time`; otherwise the first `/<handle>/status/<id>` link. No link: not a post. */
+/** Decodes a Twitter/X snowflake status id (15–20 digits) to its UTC ISO timestamp, or null for non-snowflake ids. */
+export function snowflakeToIso(statusId: string): string | null {
+  if (!/^\d{15,20}$/.test(statusId)) return null
+  try {
+    const ms = Number((BigInt(statusId) >> 22n) + TWITTER_EPOCH_MS)
+    if (!Number.isFinite(ms) || ms < Number(TWITTER_EPOCH_MS) || ms > MAX_SNOWFLAKE_MS) return null
+    return new Date(ms).toISOString()
+  } catch {
+    return null
+  }
+}
+
+/** The post link is the one around `time` (or timestamp link); otherwise the first `/<handle>/status/<id>` link. No link: not a post. */
 export function parseRow(raw: RawRow): Row | undefined {
   const hrefs = raw.hrefs.filter((h): h is string => typeof h === 'string')
   const own = raw.timeHref && STATUS_PATH.test(raw.timeHref) ? raw.timeHref : hrefs.find((h) => STATUS_PATH.test(h))
@@ -58,7 +72,13 @@ export function parseRow(raw: RawRow): Row | undefined {
     ? raw.article.filter((l): l is string => typeof l === 'string').map((l) => l.trim()).filter(Boolean)
     : []
   const text = [postText, ...article].filter(Boolean).join('\n\n')
-  const postedAt = typeof raw.datetime === 'string' && !Number.isNaN(Date.parse(raw.datetime)) ? raw.datetime : null
+  // Prefer explicit <time datetime>; when X omits <time>, recover the exact creation time from the snowflake status id.
+  const postedAt =
+    typeof raw.datetime === 'string'
+      ? !Number.isNaN(Date.parse(raw.datetime))
+        ? raw.datetime
+        : null
+      : snowflakeToIso(statusId)
   return {
     id: `x:${statusId}`,
     url: `https://x.com/${author}/status/${statusId}`,

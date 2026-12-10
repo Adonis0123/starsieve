@@ -16,6 +16,7 @@ import {
   parseRow,
   type RawRow,
   scanStep,
+  snowflakeToIso,
 } from './x.ts'
 
 const rows = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => xRaw(String(from + i)))
@@ -60,6 +61,23 @@ describe('parseRow', () => {
     assert.equal(parseRow({ hrefs: ['/home', '/alice'], timeHref: null, datetime: null, text: 'x', hasMediaElement: false }), undefined)
     assert.equal(parseRow(xRaw('1', { datetime: 'yesterday' }))?.postedAt, null)
     assert.equal(parseRow(xRaw('1', { timeHref: '/i/web/status/1' }))?.id, 'x:1')
+  })
+
+  it('derives postedAt from a real snowflake status id when X omits <time>, without inventing dates for small ids', () => {
+    assert.equal(snowflakeToIso('9'), null)
+    assert.equal(snowflakeToIso('not-a-number'), null)
+    assert.equal(snowflakeToIso('2130567924712980596'), '2026-12-09T07:39:11.946Z')
+    const row = parseRow({
+      hrefs: ['/LiEvancool/status/2130567924712980596'],
+      timeHref: '/LiEvancool/status/2130567924712980596',
+      datetime: null,
+      text: 'real post without time tag',
+      hasMediaElement: false,
+    })
+    assert.equal(row?.id, 'x:2130567924712980596')
+    assert.equal(row?.postedAt, '2026-12-09T07:39:11.946Z')
+    assert.equal(row?.text, 'real post without time tag')
+    assert.equal(row?.textEmpty, false)
   })
 })
 
