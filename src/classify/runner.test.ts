@@ -7,7 +7,7 @@ import { buildBatch } from '../core/batch.ts'
 import { writeJson } from '../core/json.ts'
 import { loadCategories, loadClassifications, loadItems, loadSkipped, paths } from '../core/store.ts'
 import { FAKE_AGENT, seedMixedStore, seedStore, snapshot, star, withDir, xRaw } from '../testing/fixtures.ts'
-import { buildPrompt, classify, parseAgentJson } from './runner.ts'
+import { buildPrompt, classify, DENY_ALL_TOOLS, defaultClassifyWorkspace, parseAgentJson, runAgent } from './runner.ts'
 
 async function storeWithAgent(dir: string, args: string[], timeoutMs = 20_000) {
   const store = await seedStore(dir, [
@@ -79,6 +79,22 @@ describe('classify', () => {
       const before = await snapshot(store)
       await assert.rejects(classify(store, 25), /cannot start/)
       assert.deepEqual(await snapshot(store), before)
+    })
+  })
+
+  it('reuses a stable deny-all workspace across runs', async () => {
+    await withDir(async (dir) => {
+      const ws = defaultClassifyWorkspace({ STARSIEVE_CLASSIFY_WORKSPACE: join(dir, 'fixed-ws') })
+      const cfg = {
+        command: [process.execPath, '-e', 'console.log(JSON.stringify({ cwd: process.cwd(), arg: process.argv[1] }))', '{workspace}'],
+        timeoutMs: 10_000,
+      }
+      const first = JSON.parse((await runAgent(cfg, '', dir, ws)).stdout) as { cwd: string; arg: string }
+      const second = JSON.parse((await runAgent(cfg, '', dir, ws)).stdout) as { cwd: string; arg: string }
+      assert.equal(first.arg, ws)
+      assert.equal(second.arg, ws)
+      assert.equal(first.cwd, second.cwd)
+      assert.deepEqual(JSON.parse(await readFile(join(ws, '.cursor', 'cli.json'), 'utf8')), DENY_ALL_TOOLS)
     })
   })
 })

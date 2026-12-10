@@ -1,7 +1,7 @@
 // Classifier runner: one Batch -> prompt -> configured agent CLI with every tool denied -> one JSON object -> apply.
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type ApplyResult, applyBatch } from '../core/apply.ts'
 import { buildBatch } from '../core/batch.ts'
@@ -132,64 +132,80 @@ export interface AgentRun {
   ms: number
 }
 
-/** Runs the agent in a fresh empty workspace whose `.cursor/cli.json` denies every tool; removes it afterwards. */
-export async function runAgent(config: ClassifierConfig, prompt: string, storeDir: string): Promise<AgentRun> {
-  const workspace = await mkdtemp(join(tmpdir(), 'starsieve-classify-'))
-  try {
-    await mkdir(join(workspace, '.cursor'))
-    await writeFile(join(workspace, '.cursor', 'cli.json'), `${JSON.stringify(DENY_ALL_TOOLS)}\n`)
-    const usesPromptArg = config.command.some((a) => a.includes('{prompt}'))
-    const argv = config.command.map((a) =>
-      a
-        .replaceAll('{workspace}', workspace)
-        .replaceAll('{store}', resolve(storeDir))
-        .replaceAll('{prompt}', prompt),
-    )
-    const [cmd, ...args] = argv as [string, ...string[]]
-    const started = Date.now()
-    return await new Promise<AgentRun>((done, fail) => {
-      // Own process group, so a timeout also stops whatever the agent CLI started.
-      const child = spawn(cmd, args, {
-        cwd: workspace,
-        detached: true,
-        stdio: [usesPromptArg ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      })
-      const killGroup = (sig: NodeJS.Signals) => {
-        try {
-          if (child.pid) process.kill(-child.pid, sig)
-        } catch {
-          // already gone
-        }
-      }
-      let stdout = ''
-      let stderr = ''
-      let timedOut = false
-      child.stdout!.setEncoding('utf8').on('data', (d: string) => (stdout += d))
-      child.stderr!.setEncoding('utf8').on('data', (d: string) => (stderr += d))
-      const timer = setTimeout(() => {
-        timedOut = true
-        killGroup('SIGTERM')
-        setTimeout(() => killGroup('SIGKILL'), 5000).unref()
-      }, config.timeoutMs)
-      if (!usesPromptArg) child.stdin?.end(prompt)
-      child.on('error', (e) => {
-        clearTimeout(timer)
-        fail(new ClassifierError(`cannot start ${cmd}: ${e.message}`))
-      })
-      child.on('close', (code, signal) => {
-        clearTimeout(timer)
-        const ms = Date.now() - started
-        const tail = stderr.trim().split('\n').slice(-5).join('\n')
-        if (timedOut) return fail(new ClassifierError(`${cmd} timed out after ${config.timeoutMs} ms`))
-        if (code !== 0) {
-          return fail(new ClassifierError(`${cmd} exited with ${code ?? signal}${tail ? `: ${tail}` : ''}`))
-        }
-        done({ stdout, stderr, ms })
-      })
+/**
+ * Stable deny-all workspace for the classifier CLI so unified Grok/Cursor CLIs trust it once
+ * instead of appending a new temp path to ~/.grok/trusted_folders.toml on every run.
+ */
+export function defaultClassifyWorkspace(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.STARSIEVE_CLASSIFY_WORKSPACE?.trim()
+  if (override) return resolve(override)
+  const stateHome = env.XDG_STATE_HOME?.trim() || join(homedir(), '.local', 'state')
+  return join(stateHome, 'starsieve', 'classify-ws')
+}
+
+/** Runs the agent in a stable empty workspace whose `.cursor/cli.json` denies every tool. */
+export async function runAgent(
+  config: ClassifierConfig,
+  prompt: string,
+  storeDir: string,
+  workspace = defaultClassifyWorkspace(),
+): Promise<AgentRun> {
+  const cursorDir = join(workspace, '.cursor')
+  const cliConfigPath = join(cursorDir, 'cli.json')
+  const denyText = `${JSON.stringify(DENY_ALL_TOOLS)}\n`
+  await mkdir(cursorDir, { recursive: true })
+  const existing = await readFile(cliConfigPath, 'utf8').catch(() => null)
+  if (existing !== denyText) await writeFile(cliConfigPath, denyText)
+
+  const usesPromptArg = config.command.some((a) => a.includes('{prompt}'))
+  const argv = config.command.map((a) =>
+    a
+      .replaceAll('{workspace}', workspace)
+      .replaceAll('{store}', resolve(storeDir))
+      .replaceAll('{prompt}', prompt),
+  )
+  const [cmd, ...args] = argv as [string, ...string[]]
+  const started = Date.now()
+  return await new Promise<AgentRun>((done, fail) => {
+    // Own process group, so a timeout also stops whatever the agent CLI started.
+    const child = spawn(cmd, args, {
+      cwd: workspace,
+      detached: true,
+      stdio: [usesPromptArg ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })
-  } finally {
-    await rm(workspace, { recursive: true, force: true })
-  }
+    const killGroup = (sig: NodeJS.Signals) => {
+      try {
+        if (child.pid) process.kill(-child.pid, sig)
+      } catch {
+        // already gone
+      }
+    }
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    child.stdout!.setEncoding('utf8').on('data', (d: string) => (stdout += d))
+    child.stderr!.setEncoding('utf8').on('data', (d: string) => (stderr += d))
+    const timer = setTimeout(() => {
+      timedOut = true
+      killGroup('SIGTERM')
+      setTimeout(() => killGroup('SIGKILL'), 5000).unref()
+    }, config.timeoutMs)
+    if (!usesPromptArg) child.stdin?.end(prompt)
+    child.on('error', (e) => {
+      clearTimeout(timer)
+      fail(new ClassifierError(`cannot start ${cmd}: ${e.message}`))
+    })
+    child.on('close', (code, signal) => {
+      clearTimeout(timer)
+      const ms = Date.now() - started
+      const tail = stderr.trim().split('\n').slice(-5).join('\n')
+      if (timedOut) return fail(new ClassifierError(`${cmd} timed out after ${config.timeoutMs} ms`))
+      if (code !== 0) {
+        return fail(new ClassifierError(`${cmd} exited with ${code ?? signal}${tail ? `: ${tail}` : ''}`))
+      }
+      done({ stdout, stderr, ms })
+    })
+  })
 }
 
 export interface ClassifyResult {
